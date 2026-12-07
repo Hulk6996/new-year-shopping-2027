@@ -50,7 +50,7 @@ try {
     for (const name of navNames) {
       await nav(page,name);
       if (name === "Закупки") await page.locator("#optimizer-scenario").waitFor({state:"attached"});
-      if (name === "Семья") await page.getByRole("heading",{name:"Подключение семейной базы"}).waitFor();
+      if (name === "Семья") await page.getByRole("heading",{name:/^Списки$|^Подключение семейной базы$/}).waitFor();
       await overflow(page,name,width);
       if (artifacts && [320,390,1440].includes(width)) {
         await page.screenshot({path:path.join(artifacts,"v4-" + width + "-" + navNames.indexOf(name) + ".png")});

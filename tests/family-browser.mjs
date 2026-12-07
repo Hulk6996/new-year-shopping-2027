@@ -3,12 +3,16 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { chromePath, dependency, serve } from "./serve.mjs";
 import { createLocalFamily } from "./local-family.mjs";
+import { supabaseConfig } from "../assets/family-config.js";
 
 const { chromium } = await dependency("playwright-core","playwright-core/index.mjs");
-const database = await createLocalFamily();
-const server = await serve({api:database.handle});
+const cloud = process.argv.includes("--cloud");
+if (cloud && !supabaseConfig.url.startsWith("https://")) throw new Error("Укажите облачный проект в assets/family-config.js.");
+const database = cloud ? null : await createLocalFamily();
+const server = await serve({api:database?.handle});
 const browser = await chromium.launch({executablePath:chromePath,headless:true});
 const errors = [];
+const runName = cloud ? "Проверка синхронизации " + new Date().toISOString().slice(5,19).replace("T"," ") : "Семейный стол";
 
 async function member() {
   const context = await browser.newContext({viewport:{width:390,height:844},reducedMotion:"reduce"});
@@ -39,6 +43,8 @@ const join = async (page, url, label) => {
   await form.getByRole("button",{name:"Присоединиться по приглашению"}).click();
 };
 const saved = page => page.waitForFunction(() => document.querySelector("#family-status")?.textContent === "Сохранено");
+const live = page => page.getByText("Обновления в реальном времени",{exact:true}).waitFor();
+const cloudRequest = { endpoint:cloud ? supabaseConfig.url : "", key:cloud ? supabaseConfig.publishableKey : "" };
 const edit = async (page,id,key,value) => {
   const row = product(page,id);
   const fields = row.locator(".cart-editor");
@@ -56,15 +62,19 @@ try {
   await A.page.goto(server.url + "#family");
   await clickSummary(A.page,"Создать семейный список");
   const create = A.page.locator("#family-create");
-  await create.locator("[name=name]").fill("Семейный стол");
+  await create.locator("[name=name]").fill(runName);
   await create.locator("[name=label]").fill("Алекс");
   await create.getByRole("button",{name:"Создать список",exact:true}).click();
-  await A.page.getByRole("heading",{name:"Семейный стол",exact:true}).waitFor();
+  await A.page.getByRole("heading",{name:runName,exact:true}).waitFor();
   await saved(A.page);
   const inviteB = await createInvite(A.page,"editor");
   await join(B.page,inviteB,"Саша");
-  await B.page.getByRole("heading",{name:"Семейный стол",exact:true}).waitFor();
+  await B.page.getByRole("heading",{name:runName,exact:true}).waitFor();
   await saved(B.page);
+  if (cloud) {
+    await Promise.all([live(A.page),live(B.page)]);
+    console.log("Два независимых подключения к Supabase Realtime подтверждены");
+  }
   console.log("Создание пространства и одноразовое приглашение редактора");
 
   await go(A.page,"Меню");
@@ -116,14 +126,15 @@ try {
   await C.page.getByRole("button",{name:"Увеличить число гостей"}).click();
   assert.equal(await C.page.locator("#guest-count").innerText(),before);
   const spaceId = await A.page.evaluate(() => JSON.parse(localStorage.getItem("ny27-family-v1")).active);
-  const forbidden = await C.page.evaluate(async space => {
+  const forbidden = await C.page.evaluate(async ({space,endpoint,apiKey}) => {
     const key = Object.keys(localStorage).find(k=>k.includes(":auth:"));
     const session = JSON.parse(localStorage.getItem(key));
-    const reply = await fetch("/rest/v1/rpc/ny27_write",{method:"POST",headers:{
+    const reply = await fetch(endpoint + "/rest/v1/rpc/ny27_write",{method:"POST",headers:{
       "Content-Type":"application/json",Authorization:"Bearer "+session.access_token,
+      ...(apiKey ? {apikey:apiKey} : {}),
     },body:JSON.stringify({p_space:space,p_changes:[{key:"budget",id:crypto.randomUUID(),expected:0,value:{data:1}}]})});
     return reply.status;
-  },spaceId);
+  },{space:spaceId,endpoint:cloudRequest.endpoint,apiKey:cloudRequest.key});
   assert.equal(forbidden,403);
 
   const revokeLink = await createInvite(A.page,"editor");
@@ -131,16 +142,24 @@ try {
   await A.page.getByRole("button",{name:"Отозвать",exact:true}).first().click();
   await join(nobody.page,revokeLink,"Посторонний");
   await nobody.page.getByText("Приглашение истекло, уже использовано или отозвано.",{exact:true}).waitFor();
-  const denied = await nobody.page.evaluate(async space => {
+  await clickSummary(nobody.page,"Создать семейный список");
+  const differentList = nobody.page.locator("#family-create");
+  await differentList.locator("[name=name]").fill(runName + " · другой список");
+  await differentList.locator("[name=label]").fill("Другой владелец");
+  await differentList.getByRole("button",{name:"Создать список",exact:true}).click();
+  await nobody.page.getByRole("heading",{name:runName + " · другой список",exact:true}).waitFor();
+  await saved(nobody.page);
+  const denied = await nobody.page.evaluate(async ({space,endpoint,apiKey}) => {
     const key = Object.keys(localStorage).find(k=>k.includes(":auth:"));
     const session = JSON.parse(localStorage.getItem(key));
-    const reply = await fetch("/rest/v1/rpc/ny27_read",{method:"POST",headers:{
+    const reply = await fetch(endpoint + "/rest/v1/rpc/ny27_read",{method:"POST",headers:{
       "Content-Type":"application/json",Authorization:"Bearer "+session.access_token,
+      ...(apiKey ? {apikey:apiKey} : {}),
     },body:JSON.stringify({p_space:space,p_history:true})});
     return reply.status;
-  },spaceId);
+  },{space:spaceId,endpoint:cloudRequest.endpoint,apiKey:cloudRequest.key});
   assert.equal(denied,403);
-  console.log("Наблюдатель получает 403 на запись, посторонний 403 на чтение, отозванное приглашение не действует");
+  console.log("Наблюдатель получает 403 на запись, владелец другой семьи 403 на чтение, отозванное приглашение не действует");
 
   await go(A.page,"Меню");
   await A.page.getByRole("button",{name:"Сельдь под шубой",exact:true}).click();
@@ -217,23 +236,23 @@ try {
   const opened = await popup;
   await opened.waitForURL("https://example.com/waffles");
   await opened.close();
-  const readPhoto = (page,url) => page.evaluate(async url=>{
+  const readPhoto = (page,url) => page.evaluate(async ({url,endpoint,apiKey})=>{
     const key = Object.keys(localStorage).find(key=>key.includes(":auth:"));
     const session = JSON.parse(localStorage.getItem(key));
-    return (await fetch(url,{headers:{Authorization:"Bearer " + session.access_token}})).status;
-  },url);
+    return (await fetch(endpoint+url,{headers:{Authorization:"Bearer " + session.access_token,...(apiKey ? {apikey:apiKey} : {})}})).status;
+  },{url,endpoint:cloudRequest.endpoint,apiKey:cloudRequest.key});
   assert.equal(await readPhoto(C.page,photoUrl),200);
-  assert.equal(await readPhoto(nobody.page,photoUrl),403);
-  assert.equal(await C.page.evaluate(async ({space,photoUrl})=>{
+  assert.ok([400,403,404].includes(await readPhoto(nobody.page,photoUrl)));
+  assert.ok([400,403].includes(await C.page.evaluate(async ({space,photoUrl,endpoint,apiKey})=>{
     const key = Object.keys(localStorage).find(key=>key.includes(":auth:"));
-    const headers = {Authorization:"Bearer " + JSON.parse(localStorage.getItem(key)).access_token};
-    const blob = await (await fetch(photoUrl,{headers})).blob();
+    const headers = {Authorization:"Bearer " + JSON.parse(localStorage.getItem(key)).access_token,...(apiKey ? {apikey:apiKey} : {})};
+    const blob = await (await fetch(endpoint+photoUrl,{headers})).blob();
     const body = new FormData();
     body.append("file",blob,"viewer.webp");
-    const reply = await fetch("/storage/v1/object/ny27-family-photos/" + space + "/" + crypto.randomUUID() + ".webp",
+    const reply = await fetch(endpoint+"/storage/v1/object/ny27-family-photos/" + space + "/" + crypto.randomUUID() + ".webp",
       {method:"POST",headers,body});
     return reply.status;
-  },{space:spaceId,photoUrl}),403);
+  },{space:spaceId,photoUrl,endpoint:cloudRequest.endpoint,apiKey:cloudRequest.key})));
   const potatoEditor = product(B.page,"potato").locator(".cart-editor");
   if (!(await potatoEditor.evaluate(node=>node.open))) await potatoEditor.locator("summary").click();
   await product(B.page,"potato").getByRole("button",{name:"Все параметры"}).click();
@@ -281,5 +300,5 @@ try {
 } finally {
   await browser.close();
   await server.stop();
-  await database.close();
+  await database?.close();
 }

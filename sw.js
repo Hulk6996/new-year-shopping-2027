@@ -1,4 +1,4 @@
-const BUILD = "ny27-v5-20261207.1";
+const BUILD = "ny27-v6-20261207.1";
 const CURRENT = BUILD + "-core";
 const MEDIA = BUILD + "-media";
 const scope = new URL(self.registration.scope);
@@ -6,7 +6,7 @@ const shell = new URL("index.html",scope).href;
 const required = [
   "index.html","manifest.webmanifest","assets/icon.svg","assets/app-192.png","assets/app-512.png",
   "assets/styles.css","assets/app.js","assets/data.js","assets/model.js","assets/prices.js","assets/planner.js",
-  "assets/state-io.js","assets/plan-ui.js","assets/family-config.js","assets/family-data.js","assets/family-ui.js",
+  "assets/state-io.js","assets/plan-ui.js","assets/family-config.js","assets/family-data.js","assets/family-ui.js","assets/family-realtime.js",
   "assets/library.js","assets/photos.js","assets/groups.js","assets/editor-ui.js",
   "assets/fonts/manrope-cyrillic.woff2","assets/fonts/manrope-latin.woff2",
   "assets/fonts/playfair-cyrillic.woff2","assets/fonts/playfair-latin.woff2",

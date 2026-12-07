@@ -11,11 +11,11 @@ export async function testDatabase() {
       select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid; $$;
     grant usage on schema auth to authenticated, anon;
     create table storage.buckets(id text primary key,name text,public boolean,file_size_limit bigint,allowed_mime_types text[]);
-    create table storage.objects(bucket_id text references storage.buckets,name text,primary key(bucket_id,name));
+    create table storage.objects(bucket_id text references storage.buckets,name text,created_at timestamptz not null default now(),primary key(bucket_id,name));
     alter table storage.objects enable row level security;
     grant usage on schema storage to authenticated;
-    grant select,insert on storage.objects to authenticated;`);
-  for (const migration of ["202612070001_family.sql","202612070002_family_photos.sql"]) {
+    grant select,insert,delete on storage.objects to authenticated;`);
+  for (const migration of ["202612070001_family.sql","202612070002_family_photos.sql","202612070003_family_realtime.sql","202612070004_family_integrity.sql"]) {
     await db.exec(await readFile(new URL("../supabase/migrations/" + migration,import.meta.url),"utf8"));
   }
   return db;
@@ -24,6 +24,7 @@ export async function testDatabase() {
 const args = {
   create:["p_name","p_label"], list:[], read:["p_space","p_history"], invite:["p_space","p_token","p_role"],
   join:["p_token","p_label"], revoke:["p_space","p_invite"], member_access:["p_space","p_user","p_role"], write:["p_space","p_changes"],
+  revision:["p_space"], unused_photos:["p_space"],
 };
 
 export async function createLocalFamily() {

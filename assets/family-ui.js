@@ -2,6 +2,7 @@ import { supabaseConfig } from "./family-config.js";
 import { meals, products } from "./data.js";
 import { FamilyApi, familyKey, loadLocal, personalKey, recordsState, same, saveLocal, stateRecords, validConfig } from "./family-data.js";
 import { emptyState } from "./model.js";
+import { watchFamily } from "./family-realtime.js";
 
 const roleNames = { owner:"Владелец", editor:"Редактор", viewer:"Наблюдатель" };
 const errors = { invite_invalid:"Приглашение истекло, уже использовано или отозвано.", access:"Доступ к пространству изменён.",
@@ -27,6 +28,14 @@ export function mountFamily({ state,root,escape,announce,adoptState,media }) {
   let inApply = false;
   let busy = false;
   let timer;
+  let deadline = Infinity;
+  let syncAgain = false;
+  let epoch = 0;
+  let stopWatching;
+  let live = false;
+  let syncedRevision;
+  let loadedHistory = false;
+  let deferredRender = false;
   let copiedInvite = "";
   let errorAlert = "";
   let invitation = new URLSearchParams(location.hash.split("?")[1]).get("invite");
@@ -86,28 +95,53 @@ export function mountFamily({ state,root,escape,announce,adoptState,media }) {
 
   function paintStatus() {
     root.querySelector("#family-status")?.replaceChildren(status);
+    root.querySelector("#family-connection")?.replaceChildren(live ? "Обновления в реальном времени" : navigator.onLine ? "Периодическая проверка" : "Офлайн");
     const chip = document.querySelector(".family-indicator");
     chip?.setAttribute("data-sync",space ? status : "");
     if (chip) chip.title = space ? status : "";
   }
 
-  function schedule(milliseconds = 2800) {
+  function schedule(milliseconds = 0) {
+    if (!space || !navigator.onLine) return;
+    const when = Date.now() + milliseconds;
+    if (when >= deadline) return;
     clearTimeout(timer);
-    if (!space) return;
-    timer = setTimeout(() => sync(),milliseconds);
+    deadline = when;
+    timer = setTimeout(() => {
+      deadline = Infinity;
+      sync();
+    },milliseconds);
+  }
+
+  function followSpace() {
+    stopWatching?.();
+    stopWatching = undefined;
+    live = false;
+    if (!space || !navigator.onLine || !supabaseConfig.url.startsWith("https:")) return;
+    const started = epoch;
+    stopWatching = watchFamily(api,space,() => {
+      if (started === epoch) schedule();
+    }, connected => {
+      if (started !== epoch) return;
+      if (live && !connected) schedule();
+      live = connected;
+      paintStatus();
+    });
   }
 
   async function sync() {
-    if (!space || busy) return;
+    if (!space) return;
+    if (busy) { syncAgain = true; return; }
     if (!navigator.onLine) { status = "Нет подключения"; paintStatus(); return; }
     busy = true;
     const target = space;
+    const started = epoch;
     try {
       const batch = [...queue.values()].filter(entry => !entry.conflict).slice(0,30);
       if (batch.length && role !== "viewer") {
         inflight = new Set(batch.map(entry => entry.id));
         const response = await api.rpc("write",{ p_space:target,p_changes:batch.map(({key,id,expected,value}) => ({key,id,expected,value})) });
-        if (space !== target) return;
+        if (started !== epoch) return;
         for (const res of response) {
           const sent = batch.find(entry => entry.id === res.id);
           if (!sent) continue;
@@ -123,8 +157,17 @@ export function mountFamily({ state,root,escape,announce,adoptState,media }) {
         storeLocal();
       }
       const showHistory = location.hash === "#family";
+      const marker = await api.rpc("revision",{p_space:target}).catch(error => {
+        if (["PGRST202","42883"].includes(error.code)) return null;
+        throw error;
+      });
+      if (started !== epoch) return;
+      if (marker && !queue.size && !batch.length && marker.revision === syncedRevision &&
+          marker.role === role && loadedHistory === showHistory && status === "Сохранено") return;
       const server = await api.rpc("read",{p_space:target,p_history:showHistory});
-      if (space !== target) return;
+      if (started !== epoch) return;
+      syncedRevision = marker?.revision;
+      loadedHistory = showHistory;
       role = server.role;
       user = server.user;
       values = new Map(server.records.map(entry => [entry.key,entry]));
@@ -136,25 +179,31 @@ export function mountFamily({ state,root,escape,announce,adoptState,media }) {
       reflect();
       status = [...queue.values()].some(entry => entry.conflict) ? "Есть конфликт" : queue.size ? "Синхронизация" : "Сохранено";
       storeLocal();
-      if (showHistory && !root.contains(document.activeElement)) render();
+      const focused = document.activeElement;
+      deferredRender = showHistory && root.contains(focused) && focused.matches("input:not([readonly]),select,textarea");
+      if (showHistory && !deferredRender) render();
       else paintStatus();
     } catch (error) {
-      if (space !== target) return;
+      if (started !== epoch) return;
       if (error.code === "42501" || error.message === "access") {
         // A downgraded member can still read. A removed member must stop using the cached workspace.
-        const profile = await api.rpc("read",{p_space:target,p_history:false}).catch(() => null);
+        const profile = await api.rpc("read",{p_space:target,p_history:false}).catch(failure => failure);
+        if (started !== epoch) return;
         if (profile?.role === "viewer") {
           queue.clear();
           role = "viewer";
           status = "Сохранено";
           storeLocal();
           schedule(50);
-        } else {
+        } else if (profile?.code === "42501" || profile?.message === "access") {
           leave();
           saveLocal(familyKey + ":" + target,null);
           await refreshSpaces().catch(() => {});
           errorAlert = "Доступ к этому списку отозван.";
           render();
+        } else {
+          status = navigator.onLine ? "Ошибка сохранения" : "Нет подключения";
+          paintStatus();
         }
       } else {
         status = navigator.onLine ? "Ошибка сохранения" : "Нет подключения";
@@ -163,7 +212,10 @@ export function mountFamily({ state,root,escape,announce,adoptState,media }) {
     } finally {
       busy = false;
       inflight.clear();
-      schedule(document.hidden ? 16000 : (queue.size > 30 && status === "Синхронизация" ? 350 : 2800));
+      const immediate = syncAgain || started !== epoch;
+      syncAgain = false;
+      const more = queue.size > 30 && status === "Синхронизация";
+      schedule(immediate ? 0 : more ? 350 : live ? 12000 : document.hidden ? 16000 : 2800);
     }
   }
 
@@ -180,6 +232,9 @@ export function mountFamily({ state,root,escape,announce,adoptState,media }) {
     const cache = cached(id);
     const remote = spaces.find(entry => entry.id === id);
     space = id;
+    epoch++;
+    syncedRevision = undefined;
+    loadedHistory = false;
     role = remote?.role || cache.role || "viewer";
     values = new Map((cache.records || []).map(entry => [entry.key,entry]));
     queue = new Map((cache.queue || []).map(entry => [entry.key,entry]));
@@ -188,18 +243,22 @@ export function mountFamily({ state,root,escape,announce,adoptState,media }) {
     members = [];
     invites = [];
     history = [];
+    status = navigator.onLine ? "Синхронизация" : "Нет подключения";
     reflect();
     if (initial) capture(initial);
     local.active = id;
     local.spaces = spaces;
     saveLocal(familyKey,local);
     render();
+    followSpace();
     schedule(0);
   }
 
   function leave() {
     if (space) storeLocal();
     space = "";
+    epoch++;
+    followSpace();
     media?.clear();
     values = new Map();
     queue = new Map();
@@ -207,6 +266,7 @@ export function mountFamily({ state,root,escape,announce,adoptState,media }) {
     local.active = "";
     saveLocal(familyKey,local);
     clearTimeout(timer);
+    deadline = Infinity;
     adoptState(loadLocal(personalKey,emptyState()));
     render();
   }
@@ -247,7 +307,7 @@ export function mountFamily({ state,root,escape,announce,adoptState,media }) {
       return;
     }
     const selected = spaces.find(entry => entry.id === space);
-    const commands = space ? `<div class="family-card"><h2>${escape(selected?.name || "Семейный список")}</h2><p><strong>${roleNames[role] || "Участник"}</strong> · <span id="family-status" role="status">${escape(status)}</span></p>
+    const commands = space ? `<div class="family-card"><h2>${escape(selected?.name || "Семейный список")}</h2><p><strong>${roleNames[role] || "Участник"}</strong> · <span id="family-status" role="status">${escape(status)}</span></p><p id="family-connection" class="muted"></p>
       <div class="action-toolbar"><a class="button" href="#basket">Открыть корзину</a><button type="button" class="button button-light" data-family="leave">Личный список</button></div>
       ${role === "viewer" ? '<p class="muted">У вас доступ для просмотра.</p>' : ""}</div>` : "";
     const picker = `<div class="family-card"><h2>Списки</h2>
@@ -274,6 +334,10 @@ export function mountFamily({ state,root,escape,announce,adoptState,media }) {
       ${copiedInvite ? `<label>Ссылка на 48 часов<input id="invite-link" type="url" readonly value="${escape(copiedInvite)}"></label><button class="button button-light" data-family="copy" type="button">Копировать ссылку</button>` : ""}
       <ul class="plain-rows">${invites.map(item => `<li><span>${roleNames[item.role]} · до ${localizedDate.format(new Date(item.expiresAt))}</span><button class="chip" data-revoke="${item.id}" type="button">Отозвать</button></li>`).join("")}</ul>` : ""}
       </div></details>`;
+    const maintenance = role === "owner" ? `<details class="notes"><summary>Хранилище фотографий</summary>
+      <p class="muted">Можно удалить неиспользуемые фото старше 30 дней. Фото из списка и недавней истории сохраняются.</p>
+      <button class="button button-light" type="button" data-family="check-photos">Проверить хранилище</button>
+      <div id="unused-photos" role="status"></div></details>` : "";
     const events = !space ? "" : `<details class="notes"><summary>История изменений</summary>
       <ul class="plain-rows">${history.length ? history.map((entry,i) => `<li><span>${escape(entry.actor)} · ${escape(familyEvent(entry.key))}<small>${localizedDate.format(new Date(entry.created_at))}</small></span>
       ${role !== "viewer" && !queue.has(entry.key) && values.get(entry.key)?.version === entry.version ?
@@ -281,7 +345,7 @@ export function mountFamily({ state,root,escape,announce,adoptState,media }) {
       <details class="notes"><summary>Заметки к списку</summary><ul class="plain-rows">${state.comments.map(item => `<li>${escape(item.text)}</li>`).join("")}</ul>
       ${role !== "viewer" ? `<form class="action-form" id="family-comment"><label>Заметка<input name="comment" maxlength="400" required></label><button type="submit" class="button button-light">Добавить заметку</button></form>` : ""}</details>`;
     const expanded = [...root.querySelectorAll("details[open]")].map(el => el.querySelector("summary")?.textContent);
-    root.innerHTML = commands + conflictsBox + picker + access + events;
+    root.innerHTML = commands + conflictsBox + picker + access + events + maintenance;
     for (const panel of root.querySelectorAll("details")) panel.open = expanded.includes(panel.querySelector("summary")?.textContent);
     paintStatus();
   }
@@ -333,12 +397,46 @@ export function mountFamily({ state,root,escape,announce,adoptState,media }) {
       schedule(0);
     });
   });
+  root.addEventListener("focusout", () => {
+    queueMicrotask(() => {
+      const focused = document.activeElement;
+      if (deferredRender && !(root.contains(focused) && focused.matches("input:not([readonly]),select,textarea"))) {
+        deferredRender = false;
+        if (location.hash === "#family") render();
+      }
+    });
+  });
   root.addEventListener("click",event => {
     const button = event.target.closest("[data-family],[data-open-space],[data-revoke],[data-conflict],[data-undo]");
     if (!button) return;
     const info = button.dataset;
     if (info.openSpace) open(info.openSpace);
     if (info.family === "leave") leave();
+    if (info.family === "check-photos") {
+      const target = space;
+      const panel = root.querySelector("#unused-photos");
+      button.disabled = true;
+      api.rpc("unused_photos",{p_space:target}).then(paths => {
+        if (target !== space || !panel.isConnected) return;
+        panel.textContent = paths.length ? "Фото для удаления: " + paths.length + "." : "Лишних фотографий нет.";
+        if (!paths.length) return;
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.className = "button button-light";
+        remove.textContent = "Удалить эти фотографии";
+        remove.addEventListener("click", async () => {
+          if (target !== space || role !== "owner") return;
+          remove.disabled = true;
+          try {
+            const removed = await api.send("/storage/v1/object/ny27-family-photos","DELETE",{prefixes:paths},await api.token());
+            panel.textContent = "Удалено фото: " + (Array.isArray(removed) ? removed.length : 0) + ".";
+          } catch { panel.textContent = "Удаление не выполнено. Повторите проверку позже."; }
+        });
+        panel.append(" ",remove);
+      }).catch(() => {
+        if (target === space) panel.textContent = "Хранилище недоступно.";
+      }).finally(() => { button.disabled = false; });
+    }
     if (info.family === "copy") {
       const attempt = navigator.clipboard ? navigator.clipboard.writeText(copiedInvite) : Promise.reject();
       attempt.then(() => announce("Приглашение скопировано.")).catch(() => {
@@ -373,8 +471,19 @@ export function mountFamily({ state,root,escape,announce,adoptState,media }) {
     }
   });
 
-  window.addEventListener("online",() => schedule(0));
-  window.addEventListener("offline",() => { if (space) { status = "Нет подключения"; paintStatus(); } });
+  window.addEventListener("online",() => { followSpace(); schedule(0); });
+  window.addEventListener("offline",() => {
+    followSpace();
+    if (space) { status = "Нет подключения"; paintStatus(); }
+  });
+  window.addEventListener("pagehide",() => {
+    stopWatching?.();
+    stopWatching = undefined;
+    live = false;
+  });
+  window.addEventListener("pageshow",event => {
+    if (event.persisted) { followSpace(); schedule(0); }
+  });
   window.addEventListener("hashchange",() => {
     if (location.hash === "#family") {
       render();
