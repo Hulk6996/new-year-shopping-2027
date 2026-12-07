@@ -2,7 +2,36 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { emptyState, quoteFor, quoteStatus, totals, updateItem, purchaseLines } from "../assets/model.js";
 import { optimize } from "../assets/planner.js";
-import { asBackup, asCsv, asIcs, parseBackup } from "../assets/state-io.js";
+import { asBackup, asCsv, asIcs, normalizeState, parseBackup } from "../assets/state-io.js";
+import { groupedCart, groupAmounts, setGroupQuantity } from "../assets/groups.js";
+
+test("five views share one checkout with a separate allocation for unused packaging", () => {
+  const state = emptyState();
+  state.selected = ["olivier","shuba","gratin"];
+  setGroupQuantity(state,"gratin","potato",2);
+  updateItem(state,"potato",{packSize:1,price:100,store:"Пятёрочка",date:"2026-12-28"});
+  const potatoes = value => purchaseLines(value).filter(line=>line.id === "potato");
+  const lines = potatoes(state);
+  assert.equal(lines.length,1);
+  assert.deepEqual([lines[0].amount,lines[0].quantity,lines[0].total],[3.2,4,400]);
+  const mapped = groupedCart(state,lines,"meals").map(group=>[group.id,groupAmounts(group,"meals").total]);
+  assert.deepEqual(mapped,[["olivier",70],["shuba",50],["gratin",200],["extra",0],["remainder",80]]);
+  for (const mode of ["flat","stores","categories","dates"]) {
+    const groups = groupedCart(state,lines,mode);
+    assert.equal(groups.length,1);
+    assert.equal(groupAmounts(groups[0],mode).total,400);
+  }
+  updateItem(state,"potato",{price:1.03});
+  const rounded = groupedCart(state,potatoes(state),"meals").map(group=>Math.round(groupAmounts(group,"meals").total * 100));
+  assert.equal(rounded.reduce((sum,cents)=>sum + cents,0),412);
+  setGroupQuantity(state,"olivier","potato",0);
+  assert.deepEqual(potatoes(state)[0].contributions.map(row=>row.mealId),["shuba","gratin"]);
+  updateItem(state,"potato",{amountOverride:7.5});
+  state.mealSettings.shuba = {servings:18};
+  const restored = normalizeState(JSON.parse(JSON.stringify(state)));
+  assert.equal(potatoes(restored)[0].amount,7.5);
+  assert.equal(potatoes(restored)[0].contributions[0].quantity,1.5);
+});
 
 test("pack cost, membership, minimum lot and quoted dates", () => {
   const product = {unit:"кг"};

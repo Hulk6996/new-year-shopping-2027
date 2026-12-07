@@ -410,3 +410,55 @@ input[type="file"]::file-selector-button { border: 0; border-radius: 6px; paddin
   .nav-inner { gap: 2px }
   .nav-inner a { font-size: 10px }
 }
+
+/* The grouping toolbar and editors reuse the cart's controls and spacing. */
+.cart-view-tools { display: flex; align-items: end; gap: 8px; margin-block: 0 12px }
+.cart-view-tools label { flex: 1 1 150px; min-width: 0; max-width: 270px }
+.cart-view-tools > button { flex-shrink: 0 }
+.catalog-actions { position: absolute; inset: 8px 8px auto auto; display: flex; gap: 2px }
+.catalog-actions .catalog-add { position: static }
+.catalog-entry > .catalog-row > summary { padding-right: 103px }
+.catalog-context { background: transparent }
+.entity-thumb { position: relative; flex: 0 0 37px; width: 37px; height: 37px; display: grid; place-items: center; overflow: hidden; border-radius: 8px; color: var(--green); background: var(--sage) }
+.entity-thumb img { width: 100%; height: 100%; object-fit: cover }
+.entity-thumb svg, .meal-thumb [data-photo-placeholder] svg { width: 19px; height: 19px }
+.meal-thumb { position: relative }
+.meal-thumb [data-photo-placeholder] { position: absolute; inset: 0; display: grid; place-items: center }
+#recipe-visual img { width: 100%; height: clamp(115px, 24vh, 185px); object-fit: cover; border-radius: 11px }
+.cart-group { margin: 0 0 7px; background: var(--surface); border: 1px solid var(--line); border-radius: 11px }
+.cart-group > summary { display: flex; align-items: center; min-height: 59px; gap: 8px; padding: 8px 10px; list-style: none }
+.cart-group > summary::after { content: ""; flex: 0 0 8px; width: 8px; height: 8px; border-right: 1px solid; border-bottom: 1px solid; rotate: -45deg; margin-inline: 3px }
+.cart-group[open] > summary::after { rotate: 45deg }
+.cart-group > summary::-webkit-details-marker { display: none }
+.group-label { flex: 1; min-width: 0; font-size: 13px; font-weight: 850; overflow-wrap: anywhere }
+.group-label small, .group-line-main small { display: block; color: var(--muted); font-size: 11px; font-weight: 650 }
+.cart-group > summary > strong, .group-line-main > strong { flex-shrink: 0; font-size: 12px; color: var(--green); font-variant-numeric: tabular-nums }
+.cart-group-body { padding: 0 10px 8px; border-top: 1px solid var(--line) }
+.cart-group-body .action-toolbar { gap: 6px; margin-block: 7px 3px }
+.cart-group-body .cart-row { margin-inline: -1px }
+.group-line { padding-block: 4px }
+.group-line + .group-line { border-top: 1px solid var(--line) }
+.group-line-main { display: flex; gap: 7px; align-items: center; justify-content: space-between; min-height: 43px }
+.group-line-main label { min-width: 0; overflow-wrap: anywhere }
+.group-line-main .check-inline { min-height: 44px }
+.group-line-main input { flex-shrink: 0 }
+.group-line-photo { width: 30px; height: 30px; flex-basis: 30px }
+.group-line-actions { display: flex; flex-wrap: wrap; gap: 2px 12px; padding-inline-start: 24px }
+.group-line-actions .text-link { display: inline-flex; align-items: center; min-height: 34px; font-size: 12px; border: 0; background: transparent; padding: 0 3px }
+.group-note { font-size: 12px; margin-block: 6px }
+.ingredient-sources { margin: 5px 0 4px 27px; padding-inline-start: 16px; font-size: 12px; color: var(--muted) }
+.entity-menu { display: grid; align-items: start; gap: 7px }
+.entity-menu > button { justify-self: stretch; text-align: left; justify-content: flex-start }
+.entity-form .filter-grid > label { min-width: 0 }
+.entity-form textarea { width: 100%; min-height: 65px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); resize: vertical; font: inherit }
+.photo-editor { margin-block-start: 9px }
+.photo-editor canvas { width: min(100%, 240px); height: auto; border-radius: 10px; background: var(--sage) }
+.preview-thumb { width: 68px; height: 68px }
+.crop-controls { display: grid; grid-template-columns: repeat(auto-fit,minmax(95px,1fr)); gap: 7px }
+.crop-controls input { height: 27px }
+.notice-undo { border: 0; background: transparent; color: inherit; text-decoration: underline; padding: 6px; pointer-events: auto }
+[hidden] { display: none !important }
+@media (max-width: 639px) {
+  #action-dialog { width: 100%; max-width: none; max-height: 88dvh; position: fixed; inset: auto 0 0; margin: 0; border-radius: 16px 16px 0 0; padding-bottom: env(safe-area-inset-bottom,0px) }
+  .group-line-actions .text-link { min-height: 44px }
+}

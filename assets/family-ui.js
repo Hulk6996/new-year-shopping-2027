@@ -9,7 +9,7 @@ const errors = { invite_invalid:"Приглашение истекло, уже �
 const local = loadLocal(familyKey,{});
 const localizedDate = new Intl.DateTimeFormat("ru-RU",{ dateStyle:"short", timeStyle:"short", timeZone:"Europe/Moscow" });
 
-export function mountFamily({ state,root,escape,announce,adoptState }) {
+export function mountFamily({ state,root,escape,announce,adoptState,media }) {
   const available = validConfig(supabaseConfig);
   const api = available ? new FamilyApi(supabaseConfig) : null;
   let space = "";
@@ -176,6 +176,7 @@ export function mountFamily({ state,root,escape,announce,adoptState }) {
   function open(id, initial) {
     if (id === space) return;
     if (space) storeLocal();
+    media?.clear();
     const cache = cached(id);
     const remote = spaces.find(entry => entry.id === id);
     space = id;
@@ -199,6 +200,7 @@ export function mountFamily({ state,root,escape,announce,adoptState }) {
   function leave() {
     if (space) storeLocal();
     space = "";
+    media?.clear();
     values = new Map();
     queue = new Map();
     role = "";
@@ -225,12 +227,16 @@ export function mountFamily({ state,root,escape,announce,adoptState }) {
 
   const familyEvent = description => {
     const [field, encoded, prop] = description.split(":");
-    const keys = { guests:"число гостей",budget:"бюджет",selected:"выбор блюда",items:"строка корзины",custom:"своя покупка",recipes:"рецепт",mealSettings:"порции или способ",tasks:"чек-лист",comments:"комментарий",logistics:"маршрут" };
-    const aspects = { price:"плановая цена",actualPrice:"фактическая цена",offerKey:"предложение магазина",extra:"количество",bought:"отметка покупки",home:"запасы дома" };
+    const keys = { guests:"число гостей",budget:"бюджет",selected:"выбор блюда",items:"строка корзины",custom:"своя покупка",recipes:"рецепт",mealSettings:"порции или способ",tasks:"чек-лист",comments:"комментарий",logistics:"маршрут",
+      catalog:"продукт каталога",userOffers:"предложение семьи",stores:"магазин",menuRecipes:"состав блюда для меню",cartGroups:"группа корзины",groupItems:"связь ингредиента с группой" };
+    const aspects = { name:"название",title:"название", price:"плановая цена",actualPrice:"фактическая цена",offerKey:"предложение магазина",extra:"количество",amountOverride:"ручное количество",bought:"отметка покупки",home:"запасы дома",
+      photo:"фотография",url:"ссылка",deleted:"удаление или восстановление",omitted:"удаление из корзины",excluded:"исключение из закупки" };
     let sku = "";
     try { sku = encoded ? decodeURIComponent(encoded) : ""; } catch { /* Older records may use a different key format. */ }
-    const name = (field === "selected" || field === "mealSettings" || field === "recipes")
-      ? meals.find(meal=>meal.id === sku)?.name || state.recipes[sku]?.name : Object.hasOwn(products,sku) ? products[sku].name : sku;
+    const name = ["selected","mealSettings","recipes","menuRecipes"].includes(field)
+      ? state.recipes[sku]?.name || meals.find(meal=>meal.id === sku)?.name
+      : state.catalog[sku]?.name || state.userOffers[sku]?.title || state.cartGroups[sku]?.name ||
+        state.stores[sku]?.name || (Object.hasOwn(products,sku) ? products[sku].name : sku);
     const detail = name && !/^(?:recipe|custom)-/.test(name) && !/^[\da-f-]{36}$/i.test(name) ? " · " + name : "";
     return (keys[field] || "настройки") + detail + (aspects[prop] ? " · " + aspects[prop] : "");
   };
@@ -289,7 +295,11 @@ export function mountFamily({ state,root,escape,announce,adoptState }) {
       await api.token(true);
       const id = await api.rpc("create",{p_name:data.get("name").trim(),p_label:data.get("label").trim()});
       await refreshSpaces();
-      open(id,initial);
+      open(id);
+      if (initial) {
+        const copy = media ? await media.copyPersonal(initial) : initial;
+        if (space === id) { capture(copy); reflect(); }
+      }
       announce("Семейный список создан.");
     });
     if (form.id === "family-join") act(async () => {
@@ -373,7 +383,8 @@ export function mountFamily({ state,root,escape,announce,adoptState }) {
   });
   document.addEventListener("visibilitychange",() => { if (!document.hidden) schedule(0); });
 
-  return { get active() { return Boolean(space); }, get canEdit() { return !space || role !== "viewer"; }, capture, start() {
+  return { get active() { return Boolean(space); }, get space() { return space; }, api,
+    get canEdit() { return !space || role !== "viewer"; }, capture, start() {
     if (!api) { render(); return; }
     spaces = local.spaces || [];
     if (!invitation && local.active) open(local.active);

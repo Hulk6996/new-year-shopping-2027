@@ -6,7 +6,7 @@ const { default:lighthouse } = await dependency("lighthouse","lighthouse/core/in
 const { launch } = await dependency("chrome-launcher","chrome-launcher/dist/index.js");
 const output = process.env.NY27_ARTIFACTS;
 if (output) await mkdir(output,{recursive:true});
-for (const [label,revision] of [["before","3974f06"],["after",""]]) {
+for (const [label,revision] of [["before",process.env.NY27_LIGHTHOUSE_BASELINE || "3974f06"],["after",""]]) {
   const server = await serve({before:revision});
   const chrome = await launch({chromePath,chromeFlags:["--headless=new","--disable-gpu","--no-first-run"]});
   try {

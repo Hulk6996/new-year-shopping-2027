@@ -1,4 +1,4 @@
-import { analogs, compareProducts, mealCategories, meals, products, sources, stages, tasks } from "./data.js";
+import { compareProducts, mealCategories, meals, sources, stages, tasks } from "./data.js";
 import {
   cleanNumber, confirmedOffers, effectiveMeals, fishEstimate, groupExpenses, mealQuantities,
   necessaryQuantities, offerFor, purchaseDate, purchaseLines, publicOffer, quoteFor, quoteStatus,
@@ -6,6 +6,9 @@ import {
 } from "./model.js";
 import { recipeEstimate } from "./planner.js";
 import { asBackup, asCsv, dateOnly, normalizeState, parseBackup } from "./state-io.js";
+import { catalogProducts, safeLink } from "./library.js";
+import { createPhotos, photoMarkup } from "./photos.js";
+import { groupingModes, groupedCart, groupAmounts } from "./groups.js";
 
 const paths = {
   sprig: '<path d="M5 21c4-5 7-10 13-16M10 15C5 15 3 12 4 9c4 0 6 2 6 6Zm4-5c-3-3-2-6 1-8 2 3 2 6-1 8Zm-3 6c3-4 7-5 10-3-1 4-5 5-10 3Zm5-7c1-3 3-5 6-5 0 3-3 5-6 5Z"/>',
@@ -29,6 +32,8 @@ const paths = {
   calculator: '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 8h8m-8 4h1m3 0h1m3 0h.01M8 16h1m3 0h1m3 0h.01"/>',
   fish: '<path d="M2 12c4-6 12-6 16 0-4 6-12 6-16 0Zm16 0 4-4v8l-4-4ZM7 11h.01"/>',
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/>',
+  more: '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
+  image: '<rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="9" r="2"/><path d="m3 17 5-4 4 3 4-6 5 5"/>',
 };
 
 const byId = id => document.getElementById(id);
@@ -51,6 +56,7 @@ const storage = {
   getItem(key) { return window.localStorage.getItem(key); },
 };
 const state = normalizeState(readState(storage));
+let products = catalogProducts(state);
 let mealCategory = "all";
 let recipeId = "";
 let noticeTimer;
@@ -61,6 +67,14 @@ let familyLoader;
 let extrasLoader;
 let shoppingMode = false;
 let catalogReady = false;
+let cartMode = "flat";
+try {
+  const saved = localStorage.getItem("ny27-cart-grouping");
+  if (groupingModes.some(([id])=>id === saved)) cartMode = saved;
+} catch { /* The flat list is always available. */ }
+const expandedGroups = new Map();
+let editorLoader;
+const media = createPhotos(() => family);
 const openCart = new Set();
 
 function persist() {
@@ -75,11 +89,11 @@ function persist() {
   }
 }
 
-function announce(message) {
+function announce(message, duration = 3200) {
   const box = byId("notice");
   clearTimeout(noticeTimer);
   box.textContent = message;
-  noticeTimer = setTimeout(() => { box.textContent = ""; }, 3200);
+  noticeTimer = setTimeout(() => { if (!box.contains(document.activeElement)) box.textContent = ""; }, duration);
 }
 
 function currentHash() {
@@ -113,14 +127,25 @@ function route() {
   activeView = id;
 }
 
+function mealPhoto(meal, thumb = true) {
+  if (Object.hasOwn(meal,"photo")) return photoMarkup(meal.photo) + '<span data-photo-placeholder>' + icon("utensils") + '</span>';
+  const id = [meal.id,meal.seedImage].find(id=>meals.some(seed=>seed.id === id));
+  return id ? `<img src="${food(id + (thumb ? "-thumb" : ""))}" width="252" height="252" loading="lazy" decoding="async" alt="">` : icon("utensils");
+}
+
 function renderMeals() {
-  byId("meal-filters").innerHTML = mealCategories.map(([id, name]) =>
-    `<button type="button" class="chip" data-category="${id}" aria-pressed="${id === mealCategory}">${name}</button>`
+  const list = effectiveMeals(state);
+  const categories = new Map(mealCategories);
+  for (const meal of list) if (!categories.has(meal.category)) categories.set(meal.category,meal.category);
+  if (!categories.has(mealCategory)) mealCategory = "all";
+  byId("recipe-trash").hidden = !effectiveMeals(state,true).some(meal=>meal.deleted);
+  byId("meal-filters").innerHTML = [...categories].map(([id, name]) =>
+    `<button type="button" class="chip" data-category="${escape(id)}" aria-pressed="${id === mealCategory}">${escape(name)}</button>`
   ).join("");
-  byId("meal-grid").innerHTML = effectiveMeals(state).filter(meal => mealCategory === "all" || meal.category === mealCategory).map(meal =>
+  byId("meal-grid").innerHTML = list.filter(meal => mealCategory === "all" || meal.category === mealCategory).map(meal =>
     `<article class="meal-card" data-meal-id="${meal.id}" data-selected="false">
       <button type="button" class="meal-thumb" data-recipe="${meal.id}" aria-label="Состав блюда «${escape(meal.name)}»">
-        ${meals.some(entry => entry.id === meal.id) ? `<img src="${food(meal.id + "-thumb")}" width="252" height="252" loading="lazy" decoding="async" alt="">` : icon("utensils")}
+        ${mealPhoto(meal)}
       </button>
       <div class="meal-info"><h3 class="meal-title">${escape(meal.name)}</h3>
         <button type="button" data-recipe="${meal.id}">Состав ${icon("chevron")}</button>
@@ -128,6 +153,7 @@ function renderMeals() {
       <button type="button" class="icon-button" data-select="${meal.id}" aria-label="${escape(meal.name)}"></button>
     </article>`
   ).join("");
+  media.hydrate(byId("meal-grid"));
   updateMeals();
 }
 
@@ -135,7 +161,8 @@ function updateMeals() {
   byId("guest-count").value = state.guests;
   document.querySelector('[data-action="guests-less"]').disabled = state.guests <= 1;
   document.querySelector('[data-action="guests-more"]').disabled = state.guests >= 250;
-  byId("meal-count").textContent = state.selected.length + " " + word(state.selected.length, dishForms);
+  const count = effectiveMeals(state).filter(meal=>state.selected.includes(meal.id)).length;
+  byId("meal-count").textContent = count + " " + word(count, dishForms);
   for (const card of document.querySelectorAll("[data-meal-id]")) {
     const chosen = state.selected.includes(card.dataset.mealId);
     card.dataset.selected = chosen;
@@ -148,11 +175,17 @@ function updateMeals() {
 
 function renderRecipe() {
   const meal = effectiveMeals(state).find(entry => entry.id === recipeId);
-  if (!meal) return;
+  if (!meal) { if (byId("recipe-dialog").open) byId("recipe-dialog").close(); return; }
   byId("recipe-heading").textContent = meal.name;
-  const image = byId("recipe-image");
-  image.hidden = !meals.some(entry => entry.id === meal.id);
-  if (!image.hidden) image.src = food(meal.id);
+  const visual = byId("recipe-visual");
+  const seed = !Object.hasOwn(meal,"photo") && [meal.id,meal.seedImage].find(id=>meals.some(entry=>entry.id === id));
+  visual.hidden = !seed && !meal.photo;
+  visual.innerHTML = seed ? `<img id="recipe-image" src="${food(seed)}" alt="" width="420" height="420">`
+    : mealPhoto(meal,false);
+  visual.dataset.meal = meal.id;
+  media.hydrate(visual);
+  byId("recipe-description").textContent = meal.description || "";
+  byId("recipe-description").hidden = !meal.description;
   const settings = state.mealSettings[meal.id];
   const servings = settings?.servings ?? state.guests;
   byId("recipe-portions").textContent = "Ингредиенты · " + servings + " " +
@@ -162,8 +195,9 @@ function renderRecipe() {
   const quantities = mealQuantities(state, meal);
   byId("recipe-ingredients").innerHTML = Object.entries(quantities).map(([id, quantity]) => {
     const product = products[id];
+    if (!product) return "";
     const need = ["шт.", "уп."].includes(product.unit) ? Math.ceil(quantity) : quantity;
-    return `<li><span>${product.name}${state.selected.includes(meal.id) && !state.items[id]?.omitted ? " · в списке" : ""}</span><strong>${sizeText(need, product.unit)}</strong></li>`;
+    return `<li><span>${escape(product.name)}${state.selected.includes(meal.id) && !state.items[id]?.omitted ? " · в списке" : ""}</span><strong>${sizeText(need, product.unit)}</strong></li>`;
   }).join("");
   const estimate = quantities => {
     const price = recipeEstimate(state, quantities);
@@ -190,10 +224,7 @@ function filterText(value) {
 
 function initCatalog() {
   catalogReady = true;
-  const categories = [...new Set(Object.values(products).map(product => product.category))].sort((a, b) => a.localeCompare(b, "ru"));
-  const stores = [...new Set(Object.values(products).flatMap(product => product.offers.map(offer => offer.store)))].sort((a, b) => a.localeCompare(b, "ru"));
-  byId("catalog-category").insertAdjacentHTML("beforeend", categories.map(label => option(label, label)).join(""));
-  byId("catalog-store").insertAdjacentHTML("beforeend", stores.map(label => option(label, label)).join(""));
+  refreshFilters();
   byId("price-sources").innerHTML = `<p>Последняя проверка 7 декабря 2026 года. Сводка показывает цену одной упаковки или весовой единицы. Внутри предложения есть цена за кг, литр или штуку и сведения об источнике.</p>
     <p>Корзина сравнивает полную стоимость нужной партии. Акции с известным сроком учитываются в пределах этого срока. Через 14 дней цена без срока требует перепроверки. Цены Food City на 27 декабря уточняются у продавцов.</p>
     <ul class="source-list">${sources.map(([name, url]) => `<li><a class="text-link" href="${escape(url)}" target="_blank" rel="noopener noreferrer">${escape(name)}</a></li>`).join("")}</ul>`;
@@ -204,10 +235,23 @@ function initCatalog() {
   renderCatalog();
 }
 
+function refreshFilters() {
+  const active = Object.values(products).filter(product=>!product.deleted);
+  const categories = [...new Set(active.map(product=>product.category))];
+  const stores = [...new Set([...active.flatMap(product=>product.offers.map(offer=>offer.store)),
+    ...Object.values(state.stores).filter(store=>!store.deleted).map(store=>store.name)])];
+  for (const [id,label,values] of [["catalog-category","Все категории",categories],["catalog-store","Все магазины",stores]]) {
+    const input = byId(id);
+    const previous = input.value;
+    input.innerHTML = option("",label) + values.sort((a,b)=>a.localeCompare(b,"ru")).map(value=>option(value,value,previous === value)).join("");
+  }
+  byId("catalog-trash").hidden = !Object.values(products).some(product=>product.deleted);
+}
+
 const statuses = {
   published: "Опубликованная цена", unavailable: "Цена не опубликована",
   market: "Ориентир рынка", archive: "Архив предложения", reference: "Наличие уточнить",
-  stale: "Нужно перепроверить цену", future: "Акция ещё не началась",
+  stale: "Нужно перепроверить цену", future: "Акция ещё не началась", user:"Цена семьи",
 };
 
 function offerMarkup(product, offer, amount = null) {
@@ -218,9 +262,11 @@ function offerMarkup(product, offer, amount = null) {
   return `<div class="offer">
     <div class="offer-main">
       <strong>${escape(offer.store)} · ${escape(offer.title)}</strong>
+      ${offer.photo ? `<span class="entity-thumb">${photoMarkup(offer.photo)}<span data-photo-placeholder>${icon("image")}</span></span>` : ""}
       <span class="offer-unit">${escape(offer.pack || (offer.size ? sizeText(offer.size, product.unit) : "Фасовку уточнить"))}${perUnit != null ? " · " + formatPrice(perUnit) + "/" + (offer.weight ? "кг" : product.unit) : ""}</span>
       <span class="offer-status" data-public="${publicOffer(offer)}">${label}${offer.condition ? " · " + escape(offer.condition) : ""}</span>
-      <a class="text-link" href="${escape(offer.url)}" target="_blank" rel="noopener noreferrer">${linkLabel}</a>
+      ${safeLink(offer.url) ? `<a class="text-link" href="${escape(offer.url)}" target="_blank" rel="noopener noreferrer">${offer.kind === "user" ? "Карточка товара" : linkLabel}</a>` : ""}
+      ${offer.kind === "user" ? `<button class="text-link" type="button" data-edit="offer" data-id="${product.id}" data-key="${offer.key}">Изменить предложение</button>` : ""}
     </div>
     <div class="offer-action"><span>${price}</span>
       ${amount !== null ? `<button class="button button-light" type="button" data-pick="${offer.key}" data-product-id="${product.id}">Выбрать</button>` : `<button class="button button-light" type="button" data-add-product="${product.id}" data-offer="${offer.key}">В корзину</button>`}
@@ -247,6 +293,7 @@ function renderCatalog() {
   const needed = byId("catalog-needed").checked ? necessaryQuantities(state) : null;
   const opened = new Set([...byId("catalog-list").querySelectorAll("details[open]")].map(el => el.dataset.product));
   const result = Object.values(products).flatMap(product => {
+    if (product.deleted) return [];
     if (category && product.category !== category) return [];
     if (stage && product.stage !== stage) return [];
     if (needed && !needed[product.id]) return [];
@@ -254,9 +301,10 @@ function renderCatalog() {
       (!sale || quoteStatus(offer) === "published" && (offer.card || (offer.regularPrice > offer.price) || offer.minQuantity)));
     if ((store || verified || sale) && !offers.length) return [];
     const queryWords = query.split(/\s+/).filter(Boolean);
-    const searchable = filterText([product.name, product.category, ...offers.map(offer => offer.title + " " + offer.store)].join(" "));
+    const searchable = filterText([product.name, product.category, product.description, ...offers.map(offer => offer.title + " " + offer.store)].join(" "));
     if (!queryWords.every(token => searchable.includes(token))) return [];
-    const compatible = offers.filter(offer => quoteStatus(offer) === "published").sort((a,b) => a.price - b.price);
+    const compatible = offers.filter(offer => ["published","user"].includes(quoteStatus(offer)) && offer.price != null)
+      .sort((a,b) => Number(a.kind === "user") - Number(b.kind === "user") || a.price - b.price);
     const best = compatible[0];
     const quick = compatible.find(offer => quoteFor(product,offer,offer.size,state.cards));
     return [{ product, offers, best, quick }];
@@ -275,10 +323,12 @@ function renderCatalog() {
     <div class="catalog-entry">
     <details class="catalog-row" data-product="${product.id}" ${opened.has(product.id) ? "open" : ""}>
       <summary>
-        <span class="catalog-name">${product.name}<small>${stages[product.stage].short} · ${offers.length} предл.</small></span>
-        <span class="catalog-price"><strong>${best ? formatPrice(best.price) : "Цена неизвестна"}</strong>${best ? "<small>" + escape(best.store) + (best.card ? " · по карте" : best.condition ? " · условия" : "") + "</small>" : ""}</span>
+        <span class="catalog-name">${escape(product.name)}<small>${stages[product.stage].short} · ${offers.length} предл.</small></span>
+        <span class="catalog-price"><strong>${best ? formatPrice(best.price) : "Цена неизвестна"}</strong>${best ? "<small>" + escape(best.kind === "user" ? best.store + " · семья" : best.store) + (best.card ? " · по карте" : best.condition ? " · условия" : "") + "</small>" : ""}</span>
       </summary>
       <div class="offers">
+        ${product.photo ? `<span class="entity-thumb">${photoMarkup(product.photo)}<span data-photo-placeholder>${icon("image")}</span></span>` : ""}
+        ${product.description || product.note ? `<p class="offer-note entity-copy">${[product.description,product.note].filter(Boolean).map(escape).join(" · ")}</p>` : ""}
         ${best ? offerMarkup(product, best) : ""}
         ${present.filter(offer => offer !== best).map(offer => offerMarkup(product, offer)).join("")}
         ${archive.length ? `<details class="nested-panel"><summary>История цен</summary><div>${archive.map(offer => offerMarkup(product,offer)).join("")}</div></details>` : ""}
@@ -286,9 +336,11 @@ function renderCatalog() {
           <button type="button" class="button button-light" data-add-product="${product.id}">Добавить без цены</button>`}
       </div>
     </details>
-    <button class="icon-button catalog-add" type="button" aria-label="Добавить ${escape(product.name)}" data-add-product="${product.id}" ${quick ? 'data-offer="' + quick.key + '"' : ""}>${icon("plus")}</button>
+    <div class="catalog-actions"><button class="icon-button catalog-context" type="button" aria-label="Действия с продуктом ${escape(product.name)}" data-edit="product-menu" data-id="${product.id}">${icon("more")}</button>
+    <button class="icon-button catalog-add" type="button" aria-label="Добавить ${escape(product.name)}" data-add-product="${product.id}" ${quick ? 'data-offer="' + quick.key + '"' : ""}>${icon("plus")}</button></div>
     </div>`;
   }).join("") || '<p class="empty">По этому запросу ничего не найдено.</p>';
+  media.hydrate(byId("catalog-list"));
 }
 
 const stageOptions = active => option("", "Выбрать дату", !active) + Object.entries(stages).map(([key, stage]) => option(key, stage.dates, key === active)).join("");
@@ -298,20 +350,21 @@ const input = (label, key, value, max = 1000000, min = 0, step = "any") =>
 function cartMarkup(line) {
   const { offer, product, id, name, recipeQuantity, bought } = line;
   const item = state.items[id];
-  const pack = offer?.size && line.packs ? " × " + sizeText(offer.size, product.unit) : "";
-  const quantity = product ? (line.packs ? number.format(line.quantity) + " уп." + pack : sizeText(line.quantity, product.unit)) : number.format(line.quantity) + " шт.";
-  const note = [quantity, line.stage || line.date ? purchaseDate(line) : "", line.home ? "Уже дома" : ""].filter(Boolean).join(" · ");
+  const pack = line.packs && product && (offer?.size || line.size !== 1) ? " × " + sizeText(line.size, product.unit) : "";
+  const quantity = product ? (line.packs ? number.format(line.quantity) + " уп." + pack : sizeText(line.quantity * line.size, product.unit)) : sizeText(line.quantity,line.unit || "шт.");
+  const note = [quantity, line.stage || line.date ? purchaseDate(line) : "", line.home ? "Уже дома" : "", line.excluded ? "Вне закупки" : "", product?.deleted ? "Архив каталога" : ""].filter(Boolean).join(" · ");
   const choices = product ? `<label class="wide">Предложение<select data-field="offer">
     ${option("", "Без выбранного товара или магазина", !offer)}
     ${product.offers.map(entry => option(entry.key, entry.store + " · " + entry.title + (entry.price !== null && publicOffer(entry) ? " · " + formatPrice(entry.price) : ""), entry.key === offer?.key)).join("")}
     </select></label>` : `<label class="wide">Магазин<input data-field="store" maxlength="60" value="${escape(line.store)}"></label>`;
   const priceLabel = line.packs ? "Цена упаковки, ₽" : product ? "Цена за " + product.unit + ", ₽" : "Цена за штуку, ₽";
-  return `<article class="cart-row" data-cart-id="${escape(id)}" data-bought="${Boolean(bought)}">
+  return `<article class="cart-row" data-cart-id="${escape(id)}" data-bought="${Boolean(bought)}" data-excluded="${Boolean(line.excluded)}">
     <div class="cart-row-top">
-      <label class="check-inline"><input type="checkbox" data-field="bought" ${bought ? "checked" : ""}><span class="cart-name">${escape(name)}<small>${escape(note)}</small></span></label>
+      <label class="check-inline"><input type="checkbox" data-field="bought" ${bought ? "checked" : ""}>${line.photo ? `<span class="entity-thumb">${photoMarkup(line.photo)}<span data-photo-placeholder>${icon("image")}</span></span>` : ""}<span class="cart-name">${escape(name)}<small>${escape(note)}</small></span></label>
       ${product ? `<button type="button" class="row-total cart-price-button" data-action="offer-choices" aria-label="Предложения для ${escape(name)}">${line.total === null ? "Без цены" : formatPrice(line.total)}<small>${escape(line.store || "Выбрать магазин")}</small></button>` : `<strong class="row-total">${line.total === null ? "Без цены" : formatPrice(line.total)}</strong>`}
     </div>
-    ${offer?.url ? `<div class="cart-meta"><a class="text-link" href="${escape(offer.url)}" target="_blank" rel="noopener noreferrer">${offer.sourceType === "card" ? "Карточка товара" : "Источник цены"}</a><span>${line.price == null ? "" : formatPrice(line.price) + (line.packs ? " / уп." : product ? " / " + product.unit : " / шт.")}</span></div>` : ""}
+    ${safeLink(line.url) || line.note ? `<div class="cart-meta">${safeLink(line.url) ? `<a class="text-link" href="${escape(line.url)}" target="_blank" rel="noopener noreferrer">${line.url !== offer?.url || offer?.sourceType === "card" || offer?.kind === "user" ? "Карточка товара" : "Источник цены"}</a>` : ""}<span>${escape(line.note || (line.price == null ? "" : formatPrice(line.price) + (line.packs ? " / уп." : " / " + (product?.unit || line.unit || "шт."))))}</span></div>` : ""}
+    ${line.contributions?.length ? `<details class="ingredient-sources"><summary>Для блюд и групп</summary><ul>${line.contributions.map(row=>`<li><span>${escape(row.name)}</span><strong>${sizeText(row.quantity,product.unit)}</strong></li>`).join("")}</ul></details>` : ""}
     <details class="cart-editor" ${shoppingMode || openCart.has(id) ? "open" : ""}>
       <summary>Редактировать</summary>
       <div class="cart-fields">
@@ -323,7 +376,8 @@ function cartMarkup(line) {
         <label class="wide">План покупки<select data-field="stage">${stageOptions(line.stage)}</select></label>
         <label class="wide">Конкретная дата<input type="date" data-field="date" value="${escape(line.date)}"></label>
         ${product && recipeQuantity ? `<p class="muted wide">По меню нужно ${sizeText(recipeQuantity, product.unit)}.</p>` : ""}
-        ${product && analogs[id]?.length ? `<label class="wide">Аналог<select data-field="substitute">${option("", "Использовать исходный продукт")}${analogs[id].map(sku => option(sku, products[sku].name)).join("")}</select></label>` : ""}
+        ${line.overridden ? `<p class="muted wide">Количество задано вручную и сохраняется при пересчёте меню.${Math.min(line.amount,line.quantity * line.size) < recipeQuantity ? " Потребность блюд выше указанного количества." : ""}</p><button class="button button-light" type="button" data-action="auto-quantity">Вернуть расчёт по меню</button>` : ""}
+        <button class="button button-light" type="button" data-edit="cart" data-id="${escape(id)}">Все параметры</button>
         ${publicOffer(offer) && item?.price !== undefined ? '<button type="button" class="button button-light" data-action="reset-price">Взять цену магазина</button>' : ""}
         <button type="button" class="button button-plain remove" data-action="remove">Убрать</button>
       </div>
@@ -331,18 +385,51 @@ function cartMarkup(line) {
   </article>`;
 }
 
+function groupedMarkup(lines) {
+  if (cartMode === "flat") return lines.map(cartMarkup).join("");
+  const active = expandedGroups.get(cartMode) || new Set();
+  return groupedCart(state,lines,cartMode).map(group=>{
+    const totals = groupAmounts(group,cartMode);
+    const controls = group.meal || group.custom || group.id === "extra" ? `<div class="action-toolbar">
+      <button class="button button-light" type="button" data-edit="group-add" data-group="${group.id}">Добавить ингредиент</button>
+      ${group.id === "extra" ? "" : `<button class="chip" type="button" data-edit="group-menu" data-group="${group.id}">${group.meal ? "Действия с блюдом" : "Действия с группой"}</button>`}</div>` : "";
+    const body = cartMode === "meals" ? group.entries.map(({line,quantity,allocated,contribution})=>{
+      const link = safeLink(line.url);
+      return `<article class="group-line" data-cart-id="${escape(line.id)}">
+        <div class="group-line-main">${group.id === "remainder" ? "" : `<label class="check-inline"><input type="checkbox" data-field="bought" ${line.bought || line.home ? "checked" : ""} ${line.home || line.excluded ? "disabled" : ""}>`}
+          ${line.photo && group.id !== "remainder" ? `<span class="entity-thumb group-line-photo">${photoMarkup(line.photo)}<span data-photo-placeholder>${icon("image")}</span></span>` : ""}<span>${escape(line.name)}<small>${sizeText(quantity,line.product?.unit || line.unit || "шт.")}${line.excluded ? " · вне закупки" : line.home ? " · есть дома" : line.store ? " · " + escape(line.store) : ""}</small></span>${group.id === "remainder" ? "" : "</label>"}
+          <strong>${allocated == null ? "Без цены" : formatPrice(allocated)}</strong></div>
+        <div class="group-line-actions">${link ? `<a class="text-link" href="${escape(link)}" target="_blank" rel="noopener noreferrer">Карточка товара</a>` : ""}
+          <button type="button" class="text-link" data-edit="${contribution ? "allocation" : "cart"}" data-id="${escape(line.id)}" data-group="${escape(group.id)}" data-sku="${escape(contribution?.sku)}">Изменить</button></div>
+        </article>`;
+    }).join("") : group.entries.map(cartMarkup).join("");
+    const open = active.has(group.id) || !expandedGroups.has(cartMode) && (group.meal || group.custom || group.id === "extra");
+    return `<details class="cart-group" data-group-key="${escape(group.id)}" ${open ? "open" : ""}><summary>
+      ${group.meal ? `<span class="entity-thumb">${mealPhoto(group.meal)}</span>` : ""}
+      <span class="group-label">${escape(group.name)}${group.id === "remainder" ? "" : `<small>${group.servings ? group.servings + " порц. · " : ""}${totals.done} из ${totals.count}</small>`}</span>
+      <strong>${summaryValue(totals.total,totals.unknown)}</strong></summary>
+      <div class="cart-group-body">${controls}${body || '<p class="empty">Пока пусто.</p>'}
+      ${group.id === "remainder" ? '<p class="muted group-note">Стоимость оставшегося объёма купленных упаковок.</p>' : ""}</div></details>`;
+  }).join("");
+}
+
 function updateCart(preserveFocus = false) {
   const previous = document.activeElement;
   const previousId = previous?.closest("[data-cart-id]")?.dataset.cartId;
   const previousField = previous?.dataset.field;
+  const previousGroup = previous?.closest("[data-group-key]")?.dataset.groupKey;
   for (const editor of byId("cart-list").querySelectorAll(".cart-editor")) {
     const id = editor.closest("[data-cart-id]").dataset.cartId;
     if (editor.open) openCart.add(id);
     else openCart.delete(id);
   }
+  const oldMode = byId("cart-list").dataset.mode;
+  const oldGroups = [...byId("cart-list").querySelectorAll(".cart-group")];
+  if (oldMode && oldGroups.length) expandedGroups.set(oldMode,new Set(oldGroups.filter(group=>group.open).map(group=>group.dataset.groupKey)));
   const lines = purchaseLines(state);
   const { sum, unknown, perPerson, remaining, actual, saving } = totals(lines, state);
-  const bought = lines.filter(line => line.bought || line.home).length;
+  const activeLines = lines.filter(line=>!line.excluded);
+  const bought = activeLines.filter(line => line.bought || line.home).length;
   const field = byId("shop-filter");
   const shop = field.value;
   field.innerHTML = option("", "Все магазины", shop === "") + [...new Set(lines.map(line => line.store || "Без выбранного магазина"))].map(store => option(store, store, store === shop)).join("");
@@ -351,11 +438,13 @@ function updateCart(preserveFocus = false) {
   const day = byId("shop-day").value;
   const visible = shoppingMode ? lines.filter(line => (!field.value || field.value === (line.store || "Без выбранного магазина")) &&
     (stage === "all" || stage === (line.stage || "")) && (!day || day === line.date) && filterText(line.name).includes(search)) : lines;
-  byId("cart-list").innerHTML = visible.map(cartMarkup).join("") || (lines.length
+  byId("cart-list").dataset.mode = cartMode;
+  byId("cart-list").innerHTML = groupedMarkup(visible) || (lines.length
     ? '<p class="empty">Подходящих позиций нет.</p>'
     : '<p class="empty">Корзина пуста. Выберите блюда в <a class="text-link" href="#menu">меню</a> или товары в <a class="text-link" href="#smart">каталоге</a>.</p>');
   if (preserveFocus && previousId && previousField) {
-    const row = [...byId("cart-list").children].find(element => element.dataset.cartId === previousId);
+    const row = [...byId("cart-list").querySelectorAll("[data-cart-id]")].find(element => element.dataset.cartId === previousId &&
+      element.closest("[data-group-key]")?.dataset.groupKey === previousGroup);
     row?.querySelector('[data-field="' + previousField + '"]')?.focus({ preventScroll: true });
   }
   byId("cart-mini-total").textContent = summaryValue(sum, unknown);
@@ -368,8 +457,8 @@ function updateCart(preserveFocus = false) {
   byId("cart-remaining").textContent = (remaining < 0 ? "Сверх бюджета · " : "Остаток бюджета · ") + formatPrice(Math.abs(remaining));
   byId("cart-actual-remaining").textContent = lines.some(line => line.actual != null) ? "Бюджет минус фактические расходы · " + formatPrice(state.budget - actual) : "";
   byId("cart-unknown").textContent = unknown ? "Позиций без цены: " + unknown + ". Сумма предварительная." : "";
-  byId("bought-count").textContent = "Куплено " + bought + " из " + lines.length;
-  byId("bought-progress").max = lines.length || 1;
+  byId("bought-count").textContent = "Куплено или дома " + bought + " из " + activeLines.length;
+  byId("bought-progress").max = activeLines.length || 1;
   byId("bought-progress").value = bought;
   byId("budget-progress").value = state.budget ? Math.min(100, 100 * sum / state.budget) : sum ? 100 : 0;
   byId("cart-badge").hidden = !lines.length;
@@ -380,6 +469,7 @@ function updateCart(preserveFocus = false) {
   byId("cart-breakdown").innerHTML = lines.length ? '<div class="expenses">' + breakdown("store", "Магазины") + breakdown("stage", "Даты") + "</div>" : '<p class="muted">Когда добавите продукты, здесь появятся суммы.</p>';
   byId("telegram-list").href = "https://t.me/share/url?" + new URLSearchParams({ url:new URL(".",location.href).href, text:shoppingText(lines) });
   if (activeView === "plan") extras?.render(lines);
+  media.hydrate(byId("cart-list"));
   persist();
 }
 
@@ -404,17 +494,11 @@ function updateCartField(field) {
     if (key === "home") updateItem(state, id, { home: field.checked });
     if (key === "price") updateItem(state, id, { price: cleanNumber(value, 1e6), offerKey: line.offer?.key ?? null });
     if (key === "actualPrice") updateItem(state, id, { actualPrice: cleanNumber(value, 1e6) });
-    if (key === "substitute" && analogs[id]?.includes(value)) {
-      updateItem(state, id, { substitute: value });
-      if (!line.recipeQuantity) {
-        updateItem(state, id, { omitted: true });
-        updateItem(state, value, { omitted: false, extra: (state.items[value]?.extra || 0) + line.amount });
-      }
-      announce(line.name + " → " + products[value].name);
-    }
     if (key === "stage") updateItem(state, id, { stage: value });
     if (key === "date") updateItem(state, id, { date: dateOnly(value) ? value : undefined });
-    if (key === "quantity") updateItem(state, id, { extra: Number(value) * line.size - line.recipeQuantity, offerKey: line.offer?.key ?? null });
+    if (key === "quantity") updateItem(state,id,line.packs
+      ? {packCount:Number(value),offerKey:line.offer?.key ?? null}
+      : {amountOverride:Number(value),offerKey:line.offer?.key ?? null});
   } else {
     const row = state.custom.find(entry => entry.id === id);
     row[key] = ["bought","home"].includes(key) ? field.checked : ["quantity","price","actualPrice"].includes(key) ? cleanNumber(value) : value.trim();
@@ -546,53 +630,6 @@ function openOfferOptions(id) {
     </div><div class="offers">${line.product.offers.map(offer => offerMarkup(line.product, offer, line.amount)).join("")}</div>`);
 }
 
-function editRecipe(id) {
-  const meal = effectiveMeals(state).find(item => item.id === id);
-  if (byId("recipe-dialog").open) byId("recipe-dialog").close();
-  const options = Object.values(products).sort((a,b) => a.name.localeCompare(b.name,"ru"))
-    .map(item => [item.id, item.name + " · " + item.unit]);
-  const row = (sku, quantity) => `<div class="recipe-edit-row">
-    <label>Продукт<select name="ingredient">${option("", "Выбрать продукт", !sku)}${options.map(([key,label]) => option(key,label,key === sku)).join("")}</select></label>
-    <label>Количество<input name="amount" type="number" step="any" min=".001" max="500" value="${escape(quantity)}"></label>
-    <button class="icon-button recipe-del" type="button" aria-label="Убрать ингредиент">×</button></div>`;
-  const body = showAction(meal ? "Изменить рецепт" : "Своё блюдо", `<form class="action-form">
-    <label>Название<input name="title" maxlength="90" value="${escape(meal?.name)}" required></label>
-    <p class="muted">Укажите количество для шести порций в единицах рядом с продуктом.</p>
-    <div class="recipe-edit-rows">${meal ? Object.entries(meal.ingredients).map(([sku,n]) => row(sku,n)).join("") : row("", "")}</div>
-    <p class="muted action-error" role="status"></p><div class="action-toolbar">
-    <button type="button" class="button button-light append-ingredient">Добавить ингредиент</button>
-    <button type="submit" class="button">Сохранить рецепт</button></div></form>`);
-  const form = body.querySelector("form");
-  form.addEventListener("click", event => {
-    if (event.target.closest(".append-ingredient") && form.querySelectorAll(".recipe-edit-row").length < 40) {
-      form.querySelector(".recipe-edit-rows").insertAdjacentHTML("beforeend", row("", ""));
-      form.querySelector(".recipe-edit-row:last-child select").focus();
-    }
-    event.target.closest(".recipe-del")?.closest(".recipe-edit-row")?.remove();
-  });
-  form.addEventListener("submit", event => {
-    event.preventDefault();
-    const data = new FormData(form);
-    const name = data.get("title").trim();
-    const ingredients = Object.create(null);
-    const amounts = data.getAll("amount");
-    data.getAll("ingredient").forEach((sku,i) => {
-      const number = cleanNumber(amounts[i],500);
-      if (Object.hasOwn(products,sku) && number) ingredients[sku] = (ingredients[sku] || 0) + number;
-    });
-    if (!name || !Object.keys(ingredients).length) {
-      form.querySelector(".action-error").textContent = "Укажите название и количество хотя бы одного ингредиента.";
-      return;
-    }
-    state.recipes[meal?.id || "recipe-" + crypto.randomUUID()] = { name, ingredients };
-    mealCategory = "all";
-    byId("action-dialog").close();
-    renderMeals();
-    updateCart();
-    announce("Рецепт сохранён.");
-  });
-}
-
 function showRemoved() {
   const rows = [
     ...Object.entries(state.items).flatMap(([id,item]) => item.omitted || item.substitute ? [[id,products[id].name]] : []),
@@ -603,12 +640,35 @@ function showRemoved() {
     : '<p class="empty">Список пуст.</p>');
 }
 
+function refreshLibrary() {
+  products = catalogProducts(state);
+  renderMeals();
+  if (catalogReady) {
+    refreshFilters();
+    if (activeView === "smart") renderCatalog();
+  }
+  updateCart();
+}
+
+function openEditor(data) {
+  if (family?.canEdit === false) return;
+  if (byId("recipe-dialog").open) byId("recipe-dialog").close();
+  if (!editorLoader) editorLoader = import("./editor-ui.js").then(({ mountEditor }) => mountEditor({
+    state,escape,option,byId,showAction,announce,media,
+    refresh:refreshLibrary,
+    scope:()=>family?.space || "personal",canEdit:()=>family?.canEdit !== false,
+  }));
+  editorLoader.then(edit=>edit(data)).catch(()=>{
+    editorLoader = null;
+    announce("Редактор не открылся. Попробуйте ещё раз.");
+  });
+}
+
 function adoptState(raw) {
   const latest = normalizeState(raw);
-  const previousRecipes = JSON.stringify(state.recipes);
+  const libraryChanged = ["recipes","catalog","stores","userOffers"].some(key=>JSON.stringify(state[key]) !== JSON.stringify(latest[key]));
   Object.assign(state, latest);
-  if (JSON.stringify(state.recipes) !== previousRecipes) renderMeals();
-  else updateMeals();
+  products = catalogProducts(state);
   byId("budget-input").value = state.budget;
   for (const field of byId("plan").querySelectorAll("[data-field]")) {
     if (field === document.activeElement) continue;
@@ -617,8 +677,12 @@ function adoptState(raw) {
   }
   updateTaskStatus();
   updateCalculators();
-  updateCart();
-  if (catalogReady && activeView === "smart") renderCatalog();
+  if (libraryChanged) refreshLibrary();
+  else {
+    updateMeals();
+    updateCart();
+    if (catalogReady && activeView === "smart") renderCatalog();
+  }
 }
 
 function loadExtras() {
@@ -633,7 +697,7 @@ function loadExtras() {
 function loadFamily() {
   if (familyLoader) return;
   familyLoader = import("./family-ui.js").then(({ mountFamily }) => {
-    family = mountFamily({ state, root:byId("family-panel"), escape, announce, adoptState });
+    family = mountFamily({ state, root:byId("family-panel"), escape, announce, adoptState, media });
     family.start();
   }).catch(() => { byId("family-panel").textContent = "Семейный раздел не загрузился. Перезагрузите страницу."; familyLoader = null; });
 }
@@ -642,7 +706,7 @@ function protectViewer(event) {
   if (family?.canEdit !== false) return;
   const target = event.target;
   const editing = event.type === "click"
-    ? target.closest("[data-select],[data-add-product],[data-pick],[data-restore-item],[data-trip-size],#optimizer-apply,[data-map-move],#barcode-add,[data-action=guests-more],[data-action=guests-less],[data-action=new-recipe],[data-action=edit-recipe],[data-action=reset-price],[data-action=remove],[data-action=reset-tasks]")
+    ? target.closest("[data-edit],[data-select],[data-add-product],[data-pick],[data-restore-item],[data-trip-size],#optimizer-apply,[data-map-move],#barcode-add,[data-action=guests-more],[data-action=guests-less],[data-action=new-recipe],[data-action=edit-recipe],[data-action=edit-menu-recipe],[data-action=recipe-actions],[data-action=auto-quantity],[data-action=reset-price],[data-action=remove],[data-action=reset-tasks]")
     : target.closest("#cart-list,#budget-input,#backup-file,#manual-form,#calendar-panel,#recipe-options,#check,#comparison-rows,#travel-fields,#fish-fields,#optimizer,#maps-panel");
   if (!editing) return;
   event.preventDefault();
@@ -698,6 +762,12 @@ byId("shop-filter").addEventListener("change", () => updateCart());
 byId("shop-stage").addEventListener("change", () => updateCart());
 byId("shop-day").addEventListener("change", () => updateCart());
 byId("shop-search").addEventListener("input", () => updateCart());
+byId("cart-grouping").innerHTML = groupingModes.map(([id,label])=>option(id,label,cartMode === id)).join("");
+byId("cart-grouping").addEventListener("change",({target})=>{
+  cartMode = target.value;
+  try { localStorage.setItem("ny27-cart-grouping",cartMode); } catch { /* The selected view still works. */ }
+  updateCart();
+});
 byId("backup-file").addEventListener("change", async ({ target }) => {
   const file = target.files[0];
   if (!file) return;
@@ -716,13 +786,14 @@ byId("backup-file").addEventListener("change", async ({ target }) => {
 });
 
 document.addEventListener("click", event => {
-  const button = event.target.closest("[data-action],[data-category],[data-recipe],[data-select],[data-add-product],[data-show-stage],[data-trip-size],[data-pick],[data-restore-item]");
+  const button = event.target.closest("[data-edit],[data-action],[data-category],[data-recipe],[data-select],[data-add-product],[data-show-stage],[data-trip-size],[data-pick],[data-restore-item]");
   if (!button) return;
   const data = button.dataset;
+  if (data.edit) { openEditor(data); return; }
   if (data.category) {
     mealCategory = data.category;
     renderMeals();
-    byId("meal-filters").querySelector('[data-category="' + mealCategory + '"]').focus({ preventScroll: true });
+    [...byId("meal-filters").children].find(item=>item.dataset.category === mealCategory)?.focus({ preventScroll: true });
   }
   if (data.recipe) {
     recipeId = data.recipe;
@@ -788,11 +859,23 @@ document.addEventListener("click", event => {
       byId("action-dialog").close();
       break;
     case "new-recipe":
-      editRecipe();
+      openEditor({edit:"recipe"});
       break;
     case "edit-recipe":
-      editRecipe(recipeId);
+      openEditor({edit:"recipe",id:recipeId});
       break;
+    case "edit-menu-recipe":
+      openEditor({edit:"menu-recipe",id:recipeId});
+      break;
+    case "recipe-actions":
+      openEditor({edit:"recipe-menu",id:recipeId});
+      break;
+    case "auto-quantity": {
+      const id = button.closest("[data-cart-id]").dataset.cartId;
+      updateItem(state,id,{amountOverride:undefined,packCount:undefined});
+      updateCart();
+      break;
+    }
     case "offer-choices":
       openOfferOptions(button.closest("[data-cart-id]").dataset.cartId);
       break;

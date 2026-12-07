@@ -1,10 +1,12 @@
-import { products, stages } from "./data.js";
+import { stages } from "./data.js";
 import { offerFor, purchaseLines, quoteFor } from "./model.js";
+import { catalogProducts } from "./library.js";
 
 export function rankingForPlan(state, lines = purchaseLines(state)) {
-  return lines.filter(line => !line.home && !line.bought).map(line => {
+  return lines.filter(line => !line.home && !line.bought && !line.excluded).map(line => {
     const choices = new Map();
     for (const offer of line.product?.offers || []) {
+      if (offer.kind === "user") continue;
       if (state.logistics[offer.store]?.excluded) continue;
       const quote = quoteFor(line.product, offer, line.amount, state.cards);
       if (!quote) continue;
@@ -71,10 +73,12 @@ export function optimize(state, mode = state.scenario) {
 }
 
 export function recipeEstimate(state, quantities) {
+  const catalog = catalogProducts(state);
   let total = 0;
   let unknown = 0;
   for (const [id, amount] of Object.entries(quantities)) {
-    const product = products[id];
+    const product = catalog[id];
+    if (!product) { unknown++; continue; }
     const offer = offerFor(product, null, amount, state.cards);
     const cost = offer && quoteFor(product, offer, amount, state.cards);
     if (cost) total += cost.total;

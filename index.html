@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#f8f6f0">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' https://*.supabase.co https://world.openfoodfacts.org; media-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; connect-src 'self' https:; media-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'">
   <meta name="description" content="Семейный план новогодних закупок в Москве. Соберите меню, сравните цены и подготовьтесь к поездке на Food City 27 декабря.">
   <meta name="page-type" content="place">
   <meta name="site-kind" content="other">
@@ -80,6 +80,7 @@
           <button type="button" class="button button-light" data-action="new-recipe">Своё блюдо</button>
         </div>
         <div id="meal-filters" class="chips" role="group" aria-label="Категории блюд"></div>
+        <button class="text-link" type="button" data-edit="library-trash" data-kind="recipes" id="recipe-trash" hidden>Удалённые блюда</button>
         <div id="meal-grid" class="meal-grid"></div>
       </div>
     </section>
@@ -88,6 +89,11 @@
       <div class="page-heading">
         <h1 id="catalog-heading">Каталог</h1>
         <p>Сравнивайте фасовки и цену за килограмм или литр.</p>
+        <div class="action-toolbar library-buttons">
+          <button type="button" class="button" data-edit="product">Добавить продукт</button>
+          <button type="button" class="button button-light" data-edit="stores">Магазины</button>
+          <button type="button" class="chip" data-edit="library-trash" data-kind="catalog" id="catalog-trash" hidden>Удалённые продукты</button>
+        </div>
       </div>
       <div class="catalog-controls">
         <label class="search"><span data-icon="search"></span><span class="sr-only">Поиск продуктов и магазинов</span><input id="catalog-search" type="search" placeholder="Например, форель или Пятёрочка"></label>
@@ -129,6 +135,10 @@
           <div class="shopping-toggle">
             <button type="button" class="chip" data-action="shopping-mode" aria-pressed="false">В магазине</button>
             <button type="button" class="chip" data-action="show-removed">Убранные позиции</button>
+          </div>
+          <div class="cart-view-tools">
+            <label>Группировка<select id="cart-grouping"></select></label>
+            <button type="button" class="button button-light" data-edit="group">Новая группа</button>
           </div>
           <div id="shopping-controls" hidden class="filter-grid">
             <label>Магазин<select id="shop-filter"></select></label>
@@ -279,12 +289,17 @@
         <h2 id="recipe-heading"></h2>
         <button class="icon-button" type="button" data-action="close-recipe" aria-label="Закрыть состав"><span data-icon="close"></span></button>
       </div>
-      <img id="recipe-image" alt="" width="420" height="420">
+      <div id="recipe-visual"><img id="recipe-image" alt="" width="420" height="420"></div>
+      <p class="muted" id="recipe-description" hidden></p>
       <p class="muted" id="recipe-portions"></p>
       <div class="filter-grid" id="recipe-options"></div>
       <ul class="ingredient-list" id="recipe-ingredients"></ul>
       <p class="muted" id="recipe-price"></p>
-      <button class="button button-light" type="button" data-action="edit-recipe">Изменить рецепт</button>
+      <div class="action-toolbar" id="recipe-edit-actions">
+        <button class="button button-light" type="button" data-action="edit-recipe">Изменить рецепт</button>
+        <button class="button button-light" type="button" data-action="edit-menu-recipe">Изменить для меню</button>
+        <button class="icon-button" type="button" data-action="recipe-actions" aria-label="Другие действия с блюдом"><span data-icon="more"></span></button>
+      </div>
       <button id="dialog-select" class="button" type="button"></button>
     </div>
   </dialog>

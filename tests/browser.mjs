@@ -80,7 +80,7 @@ try {
   const potato = page.locator('[data-cart-id="potato"]');
   assert.match(await potato.innerText(),/1,2 кг/);
   assert.match(await page.locator("#cart-list").innerText(),/Запасы из старой корзины/);
-  await potato.locator("summary").click();
+  await potato.locator(".cart-editor > summary").click();
   const actual = potato.locator('[data-field=actualPrice]');
   await actual.fill("30");
   await actual.press("Tab");

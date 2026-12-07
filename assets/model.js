@@ -1,4 +1,5 @@
-import { compareProducts, meals, products, stages, tasks } from "./data.js";
+import { compareProducts, meals, stages, tasks } from "./data.js";
+import { catalogProducts } from "./library.js";
 
 export const storageKey = "ny27plannerV4";
 export const cleanNumber = (value, limit = 1e7) => {
@@ -14,6 +15,7 @@ export function emptyState() {
     travel: null, waste: null, fish: [null, null, 60, null],
     recipes: {}, mealSettings: {}, cards: [], preferred: [], logistics: {}, comments: [],
     calendar: {}, routeOrder: [], transport: "auto", area: "", scenario: "cost",
+    catalog: {}, userOffers: {}, stores: {}, menuRecipes: {}, cartGroups:{}, groupItems:{},
   };
 }
 
@@ -52,12 +54,12 @@ export const unitPrice = offer => offer?.price != null && (offer.weight || offer
 export const currentDay = () => new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Moscow" });
 
 export function quoteStatus(offer, day = currentDay()) {
-  if (!publicOffer(offer)) return offer?.kind || "unavailable";
+  if (!publicOffer(offer) && offer?.kind !== "user") return offer?.kind || "unavailable";
   if (offer.availability === "out") return "unavailable";
   if (offer.validFrom && day < offer.validFrom) return "future";
   if (offer.validTo && day > offer.validTo) return "archive";
   if (!offer.validTo && offer.checkedAt && Date.parse(day) - Date.parse(offer.checkedAt) > 14 * 86400000) return "stale";
-  return "published";
+  return offer.kind;
 }
 
 export function confirmedOffers(product, offers = product.offers) {
@@ -71,10 +73,11 @@ export function purchaseQuantity(product, offer, amount) {
 }
 
 export function quoteFor(product, offer, amount, cards = []) {
-  if (!offer?.size || quoteStatus(offer) !== "published") return null;
+  const status = quoteStatus(offer);
+  if (!offer?.size || !["published","user"].includes(status)) return null;
   const quantity = purchaseQuantity(product, offer, amount);
   const eligible = (!offer.card || cards.includes(offer.store)) && (!offer.minQuantity || quantity >= offer.minQuantity);
-  const knownCondition = !offer.condition || offer.card || offer.minQuantity;
+  const knownCondition = status === "user" || !offer.condition || offer.card || offer.minQuantity;
   const price = eligible && knownCondition ? offer.price : offer.regularPrice ?? null;
   if (price == null) return null;
   return { offer, price, quantity, total: round(quantity * price), remains: Math.max(0, round(quantity * offer.size - amount)) };
@@ -82,65 +85,92 @@ export function quoteFor(product, offer, amount, cards = []) {
 
 export function offerFor(product, item, amount, cards = []) {
   if (item?.offerKey !== undefined) return product.offers.find(offer => offer.key === item.offerKey);
-  return product.offers.map(offer => quoteFor(product, offer, amount, cards)).filter(Boolean)
-    .sort((a, b) => a.total - b.total || a.remains - b.remains)[0]?.offer;
+  return product.offers.filter(offer => offer.kind !== "user" || !offer.condition || offer.minQuantity)
+    .map(offer => quoteFor(product, offer, amount, cards)).filter(Boolean)
+    .sort((a, b) => Number(a.offer.kind === "user") - Number(b.offer.kind === "user") ||
+      a.total - b.total || a.remains - b.remains)[0]?.offer;
 }
 
-export function effectiveMeals(state) {
+export function effectiveMeals(state, includeDeleted = false) {
   const known = meals.map(meal => ({ ...meal, ...state.recipes?.[meal.id] }));
   const custom = Object.entries(state.recipes || {}).filter(([id]) => !meals.some(meal => meal.id === id))
     .map(([id, recipe]) => ({ id, category: "other", ...recipe }));
-  return [...known, ...custom];
+  return [...known, ...custom].filter(meal => includeDeleted || !meal.deleted);
 }
 
-export function mealQuantities(state, meal) {
+export function mealIngredients(state, meal, scope = "menu") {
+  return scope === "menu" ? state.menuRecipes?.[meal.id]?.ingredients ?? meal.ingredients : meal.ingredients;
+}
+
+export function mealQuantities(state, meal, scope = "menu") {
   const settings = state.mealSettings?.[meal.id];
   const servings = settings?.servings ?? state.guests;
   if (settings?.mode === "ready" && meal.ready) return { [meal.ready]: servings * .17 };
-  return Object.fromEntries(Object.entries(meal.ingredients).map(([id, amount]) => [id, round(amount * servings / 6)]));
+  return Object.fromEntries(Object.entries(mealIngredients(state,meal,scope))
+    .filter(([,amount]) => amount > 0).map(([id, amount]) => [id, round(amount * servings / 6)]));
+}
+
+export function ingredientDetails(state, catalog = catalogProducts(state)) {
+  const groups = new Map();
+  for (const meal of effectiveMeals(state)) {
+    if (!state.selected.includes(meal.id)) continue;
+    for (const [sku, quantity] of Object.entries(mealQuantities(state, meal))) {
+      if (!catalog[sku]) continue;
+      const substitute = state.items[sku]?.substitute;
+      const id = Object.hasOwn(catalog,substitute) && catalog[substitute].unit === catalog[sku].unit ? substitute : sku;
+      if (!groups.has(id)) groups.set(id,[]);
+      groups.get(id).push({ mealId:meal.id, name:meal.name, quantity, sku, ready:state.mealSettings[meal.id]?.mode === "ready" && meal.ready === sku });
+    }
+  }
+  for (const [groupId, group] of Object.entries(state.cartGroups || {})) {
+    if (group.deleted) continue;
+    for (const [sku, quantity] of Object.entries(state.groupItems[groupId] || {})) {
+      if (!catalog[sku] || !quantity) continue;
+      const substitute = state.items[sku]?.substitute;
+      const id = Object.hasOwn(catalog,substitute) && catalog[substitute].unit === catalog[sku].unit ? substitute : sku;
+      if (!groups.has(id)) groups.set(id,[]);
+      groups.get(id).push({ groupId, name:group.name, quantity, sku });
+    }
+  }
+  return groups;
 }
 
 export function necessaryQuantities(state) {
-  const amounts = Object.create(null);
-  for (const meal of effectiveMeals(state)) {
-    if (!state.selected.includes(meal.id)) continue;
-    for (const [id, quantity] of Object.entries(mealQuantities(state, meal))) {
-      amounts[id] = (amounts[id] || 0) + quantity;
-    }
-  }
-  const resolved = Object.create(null);
-  for (const [id, amount] of Object.entries(amounts)) {
-    const substitute = state.items[id]?.substitute;
-    const sku = Object.hasOwn(products, substitute) ? substitute : id;
-    resolved[sku] = (resolved[sku] || 0) + amount;
-  }
-  return resolved;
+  return Object.fromEntries([...ingredientDetails(state)].map(([id, rows]) => [id, round(rows.reduce((sum,row) => sum + row.quantity,0))]));
 }
 
 export function purchaseLines(state) {
-  const needed = necessaryQuantities(state);
-  const known = Object.values(products).flatMap(product => {
+  const catalog = catalogProducts(state);
+  const needed = ingredientDetails(state,catalog);
+  const known = Object.values(catalog).flatMap(product => {
     const item = state.items[product.id];
-    const recipeQuantity = round(needed[product.id] || 0);
-    const amount = Math.max(0, round(recipeQuantity + (item?.extra || 0)));
+    const contributions = needed.get(product.id) || [];
+    const recipeQuantity = round(contributions.reduce((sum,row) => sum + row.quantity,0));
+    const automatic = Math.max(0, round(recipeQuantity + (item?.extra || 0)));
+    const amount = item?.amountOverride ?? automatic;
     if (!amount || item?.omitted) return [];
     const offer = offerFor(product, item, amount, state.cards);
-    const size = offer?.size || 1;
-    const packs = offer?.size ? !offer.loose : !["кг", "л"].includes(product.unit);
-    const quantity = purchaseQuantity(product, offer, amount);
-    const price = item?.price !== undefined ? item.price : offer ? quoteFor(product, offer, amount, state.cards)?.price ?? null : null;
+    const size = item?.packSize || offer?.size || product.packSize || 1;
+    const packs = Boolean(item?.packSize || item?.packCount != null || (offer ? !offer.loose : product.packSize || !["кг", "л"].includes(product.unit)));
+    const quantity = item?.packCount ?? (packs ? Math.ceil(round(amount / size)) : round(amount / size));
+    const compatible = (!item?.store || item.store === offer?.store) && (!item?.packSize || item.packSize === offer?.size);
+    const price = item?.price !== undefined ? item.price : offer && compatible
+      ? quoteFor(product, offer, quantity * size, state.cards)?.price ?? null : null;
     return [{
-      id: product.id, name: product.name, stage: item?.stage ?? product.stage, product, offer,
+      id: product.id, name: item?.name || product.name, stage: item?.stage ?? product.stage, product, offer,
       date: item?.date || "",
-      store: offer?.store || "", price, quantity, packs, size,
+      store: item?.store ?? offer?.store ?? "", price, quantity, packs, size,
       amount, recipeQuantity, bought: Boolean(item?.bought), home: Boolean(item?.home),
-      actualPrice: item?.actualPrice ?? null,
+      actualPrice: item?.actualPrice ?? null, excluded:Boolean(item?.excluded),
+      contributions, extra:item?.extra || 0, overridden:item?.amountOverride != null || item?.packCount != null,
+      url:item?.url ?? (compatible ? offer?.url : "") ?? "", photo:item && Object.hasOwn(item,"photo") ? item.photo : offer?.photo || product.photo,
+      note:item?.note || "",
     }];
   });
   return [...known, ...state.custom.filter(line => !line.omitted)].map(line => ({
     ...line,
-    total: line.home ? 0 : line.price == null ? null : Math.round(100 * line.quantity * line.price) / 100,
-    actual: line.home || line.actualPrice == null ? null : Math.round(100 * line.quantity * line.actualPrice) / 100,
+    total: line.home || line.excluded ? 0 : line.price == null ? null : Math.round(100 * line.quantity * line.price) / 100,
+    actual: line.home || line.excluded || line.actualPrice == null ? null : Math.round(100 * line.quantity * line.actualPrice) / 100,
   }));
 }
 
@@ -153,9 +183,11 @@ export function updateItem(state, id, updates) {
 export function selectOffer(state, id, offer, add) {
   const amount = purchaseLines(state).find(line => line.id === id);
   const item = state.items[id];
-  const extra = (item?.extra || 0) + (add ? offer?.size || 1 : 0);
+  const added = add ? offer?.size || 1 : 0;
+  const extra = (item?.extra || 0) + (item?.amountOverride != null ? 0 : added);
   updateItem(state, id, {
-    offerKey: offer?.key ?? null, price: undefined, extra, omitted: false,
+    offerKey: offer?.key ?? null, price: undefined, store:undefined, packSize:undefined, packCount:undefined, extra, omitted: false, excluded:false,
+    amountOverride:item?.amountOverride != null ? item.amountOverride + added : undefined,
     bought: add ? false : item?.bought, stage: add && offer?.stage ? offer.stage : item?.stage,
   });
   if (!add && amount && !amount.recipeQuantity && !extra) updateItem(state, id, { extra: amount.amount });

@@ -1,4 +1,4 @@
-const BUILD = "ny27-v4-20261207.1";
+const BUILD = "ny27-v5-20261207.1";
 const CURRENT = BUILD + "-core";
 const MEDIA = BUILD + "-media";
 const scope = new URL(self.registration.scope);
@@ -7,6 +7,7 @@ const required = [
   "index.html","manifest.webmanifest","assets/icon.svg","assets/app-192.png","assets/app-512.png",
   "assets/styles.css","assets/app.js","assets/data.js","assets/model.js","assets/prices.js","assets/planner.js",
   "assets/state-io.js","assets/plan-ui.js","assets/family-config.js","assets/family-data.js","assets/family-ui.js",
+  "assets/library.js","assets/photos.js","assets/groups.js","assets/editor-ui.js",
   "assets/fonts/manrope-cyrillic.woff2","assets/fonts/manrope-latin.woff2",
   "assets/fonts/playfair-cyrillic.woff2","assets/fonts/playfair-latin.woff2",
   "assets/food/table-mobile.webp","assets/food/table.webp",
@@ -35,7 +36,7 @@ self.addEventListener("fetch",event => {
   if (request.method !== "GET") return;
   const url = new URL(request.url);
   if (url.origin !== scope.origin || !url.pathname.startsWith(scope.pathname)) return;
-  if (/^\/(auth|rest)\/v1\//.test(url.pathname)) return;
+  if (/\/(auth|rest|storage)\/v1\//.test(url.pathname)) return;
   if (request.mode === "navigate") {
     event.respondWith(fromNetwork(request,CURRENT,shell));
     return;

@@ -1,31 +1,49 @@
-import { analogs, meals, products, stages, tasks } from "./data.js";
+import { meals, stages, tasks } from "./data.js";
 import { cleanNumber, emptyState } from "./model.js";
 import { calendarEvents, scenarioLabels } from "./planner.js";
+import { catalogProducts, entityId, isoDay, normalizeLibrary, normalizeLineMetadata, numberOrNull, photoRef } from "./library.js";
 
 const own = (map, key) => Object.hasOwn(map, key);
 const record = value => value !== null && typeof value === "object" && !Array.isArray(value);
 const take = (value, limit) => typeof value === "string" ? value.trim().slice(0, limit) : "";
 const positive = (value, max) => cleanNumber(value, max) || null;
-export const dateOnly = value => /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(value)) &&
-  new Date(value).toISOString().slice(0, 10) === value;
-const catalogStores = new Set(Object.values(products).flatMap(product => product.offers.map(offer => offer.store)));
-const recipeId = id => meals.some(meal => meal.id === id) || /^recipe-[\da-f-]{36}$/i.test(id);
+export const dateOnly = isoDay;
+const recipeId = id => meals.some(meal => meal.id === id) || entityId(id,"recipe");
 
 export function normalizeState(raw) {
   if (!record(raw)) throw new TypeError("Файл должен содержать объект планировщика.");
   const clean = emptyState();
+  normalizeLibrary(clean,raw);
+  const products = catalogProducts(clean);
+  const catalogStores = new Set([...Object.values(products).flatMap(product => product.offers.map(offer => offer.store)),
+    ...Object.values(clean.stores).filter(store => !store.deleted).map(store => store.name)]);
+  const ingredientsOf = values => Object.fromEntries(Object.entries(record(values) ? values : {}).flatMap(([sku, qty]) => {
+    const amount = numberOrNull(qty,10000);
+    return own(products,sku) && amount != null ? [[sku,amount]] : [];
+  }));
   clean.guests = Math.max(1, Math.round(positive(raw.guests, 250) ?? clean.guests));
   clean.budget = cleanNumber(raw.budget) ?? clean.budget;
   clean.recipes = Object.fromEntries(Object.entries(record(raw.recipes) ? raw.recipes : {}).slice(0, 120).flatMap(([id, recipe]) => {
     if (!recipeId(id) || !record(recipe)) return [];
-    const ingredients = Object.fromEntries(Object.entries(record(recipe.ingredients) ? recipe.ingredients : {}).flatMap(([sku, qty]) => {
-      const amount = positive(qty, 500);
-      return own(products, sku) && amount ? [[sku, amount]] : [];
-    }));
-    const name = take(recipe.name, 90);
-    return name && Object.keys(ingredients).length ? [[id, { name, ingredients }]] : [];
+    const seed = meals.find(meal=>meal.id === id);
+    const ingredients = ingredientsOf(recipe.ingredients ?? seed?.ingredients);
+    const name = take(recipe.name,90) || seed?.name;
+    if (!name) return [];
+    const next = { name,ingredients,category:take(recipe.category,65) || seed?.category || "other",
+      description:take(recipe.description,600),deleted:recipe.deleted === true };
+    if (own(recipe,"photo")) next.photo = photoRef(recipe.photo);
+    if (meals.some(meal=>meal.id === recipe.seedImage)) next.seedImage = recipe.seedImage;
+    return [[id,next]];
   }));
   const mealExists = id => meals.some(meal => meal.id === id) || own(clean.recipes, id);
+  clean.menuRecipes = Object.fromEntries(Object.entries(record(raw.menuRecipes) ? raw.menuRecipes : {}).slice(0,140)
+    .filter(([id,value])=>mealExists(id) && record(value)).map(([id,value])=>[id,{ingredients:ingredientsOf(value.ingredients)}]));
+  clean.cartGroups = Object.fromEntries(Object.entries(record(raw.cartGroups) ? raw.cartGroups : {}).slice(0,80).flatMap(([id,group])=>{
+    const name = take(group?.name,80);
+    return entityId(id,"group") && name ? [[id,{name,deleted:group.deleted === true}]] : [];
+  }));
+  clean.groupItems = Object.fromEntries(Object.entries(record(raw.groupItems) ? raw.groupItems : {}).filter(([id])=>own(clean.cartGroups,id))
+    .map(([id,value])=>[id,ingredientsOf(value)]));
   clean.selected = Array.isArray(raw.selected) ? [...new Set(raw.selected.filter(mealExists))] : [];
   clean.mealSettings = Object.fromEntries(Object.entries(record(raw.mealSettings) ? raw.mealSettings : {}).flatMap(([id, item]) =>
     mealExists(id) && record(item) ? [[id, {
@@ -34,7 +52,7 @@ export function normalizeState(raw) {
     }]] : []));
   clean.items = Object.fromEntries(Object.entries(record(raw.items) ? raw.items : {}).flatMap(([id, item]) => {
     if (!own(products,id) || !record(item)) return [];
-    const next = {};
+    const next = normalizeLineMetadata(item);
     if (item.extra != null && Number.isFinite(Number(item.extra))) next.extra = Math.max(-10000, Math.min(10000, Number(item.extra)));
     if (item.offerKey === null || products[id].offers.some(offer => offer.key === item.offerKey)) next.offerKey = item.offerKey;
     if (item.price !== undefined) next.price = cleanNumber(item.price, 1e6);
@@ -42,7 +60,7 @@ export function normalizeState(raw) {
     if (item.stage === "" || own(stages, item.stage)) next.stage = item.stage;
     if (dateOnly(item.date)) next.date = item.date;
     for (const flag of ["bought","omitted","home"]) if (item[flag] !== undefined) next[flag] = item[flag] === true;
-    if (analogs[id]?.includes(item.substitute) && products[id].unit === products[item.substitute].unit) next.substitute = item.substitute;
+    if (id !== item.substitute && own(products,item.substitute) && products[id].unit === products[item.substitute].unit) next.substitute = item.substitute;
     return [[id,next]];
   }));
   const used = new Set();
@@ -54,7 +72,7 @@ export function normalizeState(raw) {
     const candidate = take(row.id, 80);
     const id = /^(legacy-\d+|custom-[\da-f-]{36})$/i.test(candidate) && !used.has(candidate) ? candidate : "custom-" + crypto.randomUUID();
     used.add(id);
-    return [{ id, name, quantity, store: take(row.store, 80), stage: own(stages,row.stage) ? row.stage : "", date: dateOnly(row.date) ? row.date : "",
+    return [{ ...normalizeLineMetadata(row), id, name, quantity, store: take(row.store, 80), stage: own(stages,row.stage) ? row.stage : "", date: dateOnly(row.date) ? row.date : "",
       price: cleanNumber(row.price, 1e6), actualPrice: cleanNumber(row.actualPrice, 1e6), home: row.home === true,
       bought: row.bought === true, omitted: row.omitted === true }];
   });

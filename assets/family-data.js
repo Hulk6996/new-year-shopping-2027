@@ -2,7 +2,8 @@ import { emptyState } from "./model.js";
 import { normalizeState } from "./state-io.js";
 
 const fields = ["guests","budget","travel","waste","area","scenario","transport","routeOrder","compare","fish"];
-const maps = ["items","mealSettings","recipes","logistics","calendar"];
+const maps = ["items","mealSettings","recipes","logistics","calendar","catalog","userOffers","stores","menuRecipes","cartGroups","groupItems"];
+const fieldMaps = ["items","mealSettings","logistics","catalog","userOffers","stores","cartGroups","groupItems"];
 const sets = ["selected","tasks","cards","preferred"];
 const lists = ["custom","comments"];
 const encode = value => encodeURIComponent(value).replace(/[!'()*]/g, character => "%" + character.charCodeAt(0).toString(16));
@@ -15,7 +16,7 @@ export function stateRecords(state) {
   for (const field of fields) values.set(field,{ data:state[field] });
   for (const field of sets) for (const member of state[field]) values.set(field + ":" + encode(member),{ data:true });
   for (const field of maps) for (const [member,data] of Object.entries(state[field])) {
-    if (field === "items" || field === "mealSettings" || field === "logistics") {
+    if (fieldMaps.includes(field)) {
       for (const [key,value] of Object.entries(data)) {
         if (value !== undefined) values.set(field + ":" + encode(member) + ":" + key,{ data:value });
       }
@@ -43,7 +44,7 @@ export function recordsState(records) {
     if (!member) continue;
     if (sets.includes(field) && value === true) base[field].push(field === "tasks" ? Number(member) : member);
     if (maps.includes(field)) {
-      if (property && ["items","mealSettings","logistics"].includes(field)) {
+      if (property && fieldMaps.includes(field)) {
         if (!own(base[field],member)) Object.defineProperty(base[field],member,{ value:Object.create(null), enumerable:true, configurable:true, writable:true });
         base[field][member][property] = value;
       } else if (!property) Object.defineProperty(base[field],member,{ value, enumerable:true, configurable:true, writable:true });
