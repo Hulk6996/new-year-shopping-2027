@@ -1,24 +1,26 @@
 import { compareProducts, meals, products, stages, tasks } from "./data.js";
 
-export const storageKey = "ny27plannerV3";
+export const storageKey = "ny27plannerV4";
 export const cleanNumber = (value, limit = 1e7) => {
   if (value === "" || value == null || !Number.isFinite(Number(value))) return null;
   return Math.min(limit, Math.max(0, Number(value)));
 };
 const round = value => Math.round(value * 10000) / 10000;
 
-function emptyState() {
+export function emptyState() {
   return {
     guests: 6, budget: 12000, selected: [], items: {}, custom: [], tasks: [],
     compare: [[5, null, null], [3, null, null], [3, null, null], [5, null, null]],
     travel: null, waste: null, fish: [null, null, 60, null],
+    recipes: {}, mealSettings: {}, cards: [], preferred: [], logistics: {}, comments: [],
+    calendar: {}, routeOrder: [], transport: "auto", area: "", scenario: "cost",
   };
 }
 
 export function readState(storage) {
   const state = emptyState();
   try {
-    const current = storage.getItem(storageKey);
+    const current = storage.getItem(storageKey) || storage.getItem("ny27plannerV3");
     if (current) {
       const stored = JSON.parse(current);
       return { ...state, ...stored };
@@ -45,35 +47,74 @@ export function readState(storage) {
   return state;
 }
 
-export const publicOffer = offer => offer && offer.kind === "published" && offer.price !== null;
-export const unitPrice = offer => offer?.price != null && offer.size > 0 ? offer.price / offer.size : null;
+export const publicOffer = offer => Boolean(offer?.kind === "published" && Number.isFinite(offer.price));
+export const unitPrice = offer => offer?.price != null && (offer.weight || offer.size) > 0 ? offer.price / (offer.weight || offer.size) : null;
+export const currentDay = () => new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Moscow" });
+
+export function quoteStatus(offer, day = currentDay()) {
+  if (!publicOffer(offer)) return offer?.kind || "unavailable";
+  if (offer.availability === "out") return "unavailable";
+  if (offer.validFrom && day < offer.validFrom) return "future";
+  if (offer.validTo && day > offer.validTo) return "archive";
+  if (!offer.validTo && offer.checkedAt && Date.parse(day) - Date.parse(offer.checkedAt) > 14 * 86400000) return "stale";
+  return "published";
+}
 
 export function confirmedOffers(product, offers = product.offers) {
   return offers.filter(publicOffer).sort((a, b) => (unitPrice(a) ?? Infinity) - (unitPrice(b) ?? Infinity));
 }
 
-function purchaseQuantity(product, offer, amount) {
+export function purchaseQuantity(product, offer, amount) {
   const size = offer?.size || 1;
   const packs = offer?.size ? !offer.loose : !["кг", "л"].includes(product.unit);
   return packs ? Math.ceil(round(amount / size)) : round(amount / size);
 }
 
-export function offerFor(product, item, amount) {
+export function quoteFor(product, offer, amount, cards = []) {
+  if (!offer?.size || quoteStatus(offer) !== "published") return null;
+  const quantity = purchaseQuantity(product, offer, amount);
+  const eligible = (!offer.card || cards.includes(offer.store)) && (!offer.minQuantity || quantity >= offer.minQuantity);
+  const knownCondition = !offer.condition || offer.card || offer.minQuantity;
+  const price = eligible && knownCondition ? offer.price : offer.regularPrice ?? null;
+  if (price == null) return null;
+  return { offer, price, quantity, total: round(quantity * price), remains: Math.max(0, round(quantity * offer.size - amount)) };
+}
+
+export function offerFor(product, item, amount, cards = []) {
   if (item?.offerKey !== undefined) return product.offers.find(offer => offer.key === item.offerKey);
-  return confirmedOffers(product)
-    .filter(offer => offer.size > 0 && !offer.condition)
-    .sort((a, b) => purchaseQuantity(product, a, amount) * a.price - purchaseQuantity(product, b, amount) * b.price)[0];
+  return product.offers.map(offer => quoteFor(product, offer, amount, cards)).filter(Boolean)
+    .sort((a, b) => a.total - b.total || a.remains - b.remains)[0]?.offer;
+}
+
+export function effectiveMeals(state) {
+  const known = meals.map(meal => ({ ...meal, ...state.recipes?.[meal.id] }));
+  const custom = Object.entries(state.recipes || {}).filter(([id]) => !meals.some(meal => meal.id === id))
+    .map(([id, recipe]) => ({ id, category: "other", ...recipe }));
+  return [...known, ...custom];
+}
+
+export function mealQuantities(state, meal) {
+  const settings = state.mealSettings?.[meal.id];
+  const servings = settings?.servings ?? state.guests;
+  if (settings?.mode === "ready" && meal.ready) return { [meal.ready]: servings * .17 };
+  return Object.fromEntries(Object.entries(meal.ingredients).map(([id, amount]) => [id, round(amount * servings / 6)]));
 }
 
 export function necessaryQuantities(state) {
-  const amounts = {};
-  for (const meal of meals) {
+  const amounts = Object.create(null);
+  for (const meal of effectiveMeals(state)) {
     if (!state.selected.includes(meal.id)) continue;
-    for (const [id, quantity] of Object.entries(meal.ingredients)) {
-      amounts[id] = (amounts[id] || 0) + quantity * state.guests / 6;
+    for (const [id, quantity] of Object.entries(mealQuantities(state, meal))) {
+      amounts[id] = (amounts[id] || 0) + quantity;
     }
   }
-  return amounts;
+  const resolved = Object.create(null);
+  for (const [id, amount] of Object.entries(amounts)) {
+    const substitute = state.items[id]?.substitute;
+    const sku = Object.hasOwn(products, substitute) ? substitute : id;
+    resolved[sku] = (resolved[sku] || 0) + amount;
+  }
+  return resolved;
 }
 
 export function purchaseLines(state) {
@@ -83,19 +124,23 @@ export function purchaseLines(state) {
     const recipeQuantity = round(needed[product.id] || 0);
     const amount = Math.max(0, round(recipeQuantity + (item?.extra || 0)));
     if (!amount || item?.omitted) return [];
-    const offer = offerFor(product, item, amount);
+    const offer = offerFor(product, item, amount, state.cards);
     const size = offer?.size || 1;
     const packs = offer?.size ? !offer.loose : !["кг", "л"].includes(product.unit);
     const quantity = purchaseQuantity(product, offer, amount);
-    const price = item?.price !== undefined ? item.price : publicOffer(offer) && offer.size ? offer.price : null;
+    const price = item?.price !== undefined ? item.price : offer ? quoteFor(product, offer, amount, state.cards)?.price ?? null : null;
     return [{
       id: product.id, name: product.name, stage: item?.stage ?? product.stage, product, offer,
+      date: item?.date || "",
       store: offer?.store || "", price, quantity, packs, size,
-      amount, recipeQuantity, bought: Boolean(item?.bought),
+      amount, recipeQuantity, bought: Boolean(item?.bought), home: Boolean(item?.home),
+      actualPrice: item?.actualPrice ?? null,
     }];
   });
-  return [...known, ...state.custom].map(line => ({
-    ...line, total: line.price === null ? null : Math.round(100 * line.quantity * line.price) / 100,
+  return [...known, ...state.custom.filter(line => !line.omitted)].map(line => ({
+    ...line,
+    total: line.home ? 0 : line.price == null ? null : Math.round(100 * line.quantity * line.price) / 100,
+    actual: line.home || line.actualPrice == null ? null : Math.round(100 * line.quantity * line.actualPrice) / 100,
   }));
 }
 
@@ -118,20 +163,26 @@ export function selectOffer(state, id, offer, add) {
 
 export function totals(lines, state) {
   const sum = Math.round(lines.reduce((acc, line) => acc + (line.total ?? 0), 0) * 100) / 100;
-  const unknown = lines.filter(line => line.price === null).length;
-  return { sum, unknown, perPerson: sum / state.guests, remaining: state.budget - sum };
+  const unknown = lines.filter(line => line.total === null).length;
+  const actual = Math.round(lines.reduce((acc, line) => acc + (line.actual ?? 0), 0) * 100) / 100;
+  const saving = Math.round(lines.reduce((acc, line) => acc + (line.actual != null && line.total != null ? line.total - line.actual : 0), 0) * 100) / 100;
+  return { sum, unknown, actual, saving, perPerson: sum / state.guests, remaining: state.budget - sum };
 }
 
 export function groupExpenses(lines, field) {
   const groups = new Map();
   for (const line of lines) {
-    const label = field === "stage" ? stages[line.stage]?.dates || "Дата не выбрана" : line.store || "Магазин не выбран";
+    const label = field === "stage" ? purchaseDate(line) : line.store || "Магазин не выбран";
     const group = groups.get(label) ?? { amount: 0, unpriced: 0 };
     group.amount += line.total ?? 0;
     group.unpriced += Number(line.total === null);
     groups.set(label, group);
   }
   return [...groups];
+}
+
+export function purchaseDate(line) {
+  return line.date ? line.date.split("-").reverse().join(".") : stages[line.stage]?.dates || "Дата не выбрана";
 }
 
 export function tripEstimate(state) {

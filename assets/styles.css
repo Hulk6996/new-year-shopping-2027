@@ -78,6 +78,7 @@ main.wrap { padding-block: 22px calc(var(--nav-space) + 32px); scroll-margin-top
 .button-hero:hover { background: #fae3aa; color: #203326 }
 .button-hero svg { width: 16px; height: 16px }
 .button-light, .icon-button { background: var(--sage); color: var(--green) }
+.button-light { border-color: #9eaf9d }
 .button-plain { background: transparent; color: var(--green); border-color: var(--line) }
 .icon-button { padding: 0; aspect-ratio: 1 }
 .icon-button svg { width: 19px; height: 19px }
@@ -322,4 +323,90 @@ dialog::backdrop { background: rgb(20 41 31 / 56%); backdrop-filter: blur(3px) }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .001ms !important; transition-duration: .001ms !important; scroll-behavior: auto !important }
+}
+
+/* Search, purchases, and family tools share the same panel and control sizes. */
+.nav-inner { grid-template-columns: repeat(5,minmax(0,1fr)); max-width: 650px }
+.catalog-entry { position: relative; min-width: 0 }
+.catalog-entry + .catalog-entry { border-top: 1px solid var(--line) }
+.catalog-entry > .catalog-row > summary { padding-right: 61px; min-height: 60px }
+.catalog-add { position: absolute; inset: 8px 8px auto auto }
+.catalog-add:focus-visible { z-index: 1 }
+.catalog-count { justify-content: flex-start }
+.catalog-count > span { margin-left: auto }
+.catalog-count label { font-size: 12px }
+#recipe-price { margin-block: 9px }
+#dialog-select { margin-top: 8px }
+#recipe-options:empty { display: none }
+.meal-thumb:has(> svg) { display: grid; place-items: center; color: var(--green) }
+.cart-price-button { border: 0; background: transparent; padding: 4px; min-height: 44px; color: var(--green); font-weight: 800 }
+.cart-price-button:hover { background: var(--sage); border-radius: 8px }
+.cart-price-button small { display: block; font-size: 10px; font-weight: 850 }
+.cart-meta { display: flex; padding-inline-start: 28px; justify-content: space-between; gap: 6px; align-items: center; font-size: 11px; color: var(--muted) }
+.shopping-toggle { display: flex; gap: 6px; flex-wrap: wrap; margin-block: 5px 9px }
+#shopping-controls { margin: 4px 0 12px }
+.shopping-mode .check-inline { min-height: 48px }
+.shopping-mode .cart-row-top input[type="checkbox"] { width: 26px; height: 26px }
+.shopping-mode .cart-fields > label:nth-child(1),
+.shopping-mode .cart-fields > label:nth-child(3),
+.shopping-mode .cart-fields > label:nth-child(n+5),
+.shopping-mode .cart-fields > :is(button,p) { display: none }
+.shopping-mode .cart-fields { padding: 0 0 6px 0 }
+.file-label { color: var(--muted) }
+input[type="file"] { max-width: 100%; font-size: 12px; overflow: hidden }
+input[type="file"]::file-selector-button { border: 0; border-radius: 6px; padding: 6px; background: var(--sage); color: var(--ink); margin-right: 6px; min-height: 28px }
+.action-form { display: grid; gap: 11px }
+.action-form > button { justify-self: start }
+.action-toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-block: 8px }
+.action-toolbar a.button { white-space: normal }
+.recipe-edit-rows { display: grid; gap: 8px }
+.recipe-edit-row { display: grid; grid-template-columns: minmax(0,1.5fr) minmax(72px,.6fr) 44px; align-items: end; gap: 5px }
+.recipe-edit-row + .recipe-edit-row { border-top: 1px solid var(--line); padding-top: 8px }
+.recipe-edit-row :is(input,select) { padding-inline: 5px }
+.action-error, .form-warning { color: var(--alert); font-size: 13px }
+.action-error:empty, .form-warning:empty { display: none }
+#confirm-restore { margin-top: 12px }
+#action-body .offers { padding-inline: 0 }
+.plain-rows { list-style: none; padding: 0; margin: 6px 0 9px }
+.plain-rows li { display: flex; justify-content: space-between; gap: 8px; min-height: 40px; align-items: center; border-bottom: 1px solid var(--line); padding: 6px 0; min-width: 0; overflow-wrap: anywhere }
+.plain-rows li small, .nested-panel summary small { display: block; font-size: 11px; font-weight: 650; color: var(--muted) }
+.plain-rows li button { flex-shrink: 0 }
+.group-list { display: grid; gap: 6px }
+.nested-panel { margin-block: 8px; border: 1px solid var(--line); border-radius: 9px }
+.nested-panel > summary { padding: 7px 9px; gap: 7px; justify-content: space-between }
+.nested-panel > :not(summary) { margin: 0 9px 9px }
+.nested-panel > form { margin-top: 4px }
+.plan-hint { margin: 6px 0 9px; font-size: 13px }
+.plan-scores li { font-size: 12px }
+.plan-scores strong { text-align: right }
+.store-choice > div { display: grid; grid-template-columns: minmax(0,1fr) repeat(2, minmax(0,1fr)); gap: 4px; align-items: center; font-size: 12px; border-bottom: 1px solid var(--line); padding: 3px 0 }
+.store-choice .check-inline { font-size: 11px; gap: 4px }
+.store-choice input { width: 16px; height: 16px }
+.calendar-event { padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 13px }
+.calendar-event .filter-grid { margin-top: 6px }
+.calendar-event input { padding-inline: 5px }
+#barcode-panel video { max-width: 100%; border-radius: 12px }
+.scan-result { padding: 9px; border-radius: 11px; background: var(--sage); overflow-wrap: anywhere }
+.scan-result > :not(:first-child) { margin-top: 6px }
+.family-card { background: var(--surface); padding: 15px; border: 1px solid var(--line); border-radius: 15px; margin-bottom: 12px }
+.family-card h2 { font-size: 24px; margin-bottom: 8px; overflow-wrap: anywhere }
+.family-card p { margin-block: 8px }
+.family-card .chip { overflow-wrap: anywhere; max-width: 100% }
+.member-role { min-width: min(45%,150px) }
+#family-panel form { max-width: 390px }
+#family-panel .notes { margin-top: 10px }
+.family-indicator { position: relative }
+.family-indicator[data-sync]:not([data-sync=""])::after { content: ""; position: absolute; width: 7px; height: 7px; border-radius: 50%; inset: -2px -3px auto auto; background: #ad6d23 }
+.family-indicator[data-sync="Сохранено"]::after { background: #417b45 }
+@media (min-width: 700px) { #family-panel { max-width: 740px } }
+@media (max-width: 639px) {
+  .hero { min-height: 214px }
+  .hero h1 { font-size: clamp(36px,11vw,49px) }
+  .hero p { margin-block: 6px 10px; max-width: 208px }
+  .hero .trip-tag { min-height: 38px }
+  .overview-cell strong { overflow-wrap: normal }
+  .menu-heading h2 { font-size: clamp(25px,6.6vw,33px) }
+  .menu-heading .button { padding-inline: 9px; flex: none; font-size: 11px }
+  .nav-inner { gap: 2px }
+  .nav-inner a { font-size: 10px }
 }

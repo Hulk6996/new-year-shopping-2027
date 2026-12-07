@@ -76,7 +76,11 @@ const entries = [
 ];
 
 export const products = Object.fromEntries(entries.map(([id, name, category, unit, stage]) => [
-  id, { id, name, category, unit, stage, offers: (offersByProduct[id] || []).map((offer, index) => ({ ...offer, key: offer.key || String(index) })) },
+  id, { id, name, category, unit, stage, offers: (offersByProduct[id] || []).map((offer, index) => ({
+    checkedAt: "2026-12-07", region: "Москва и МО · цена сайта, адрес уточняется",
+    availability: "unknown", ...offer, key: offer.key || String(index),
+    card: offer.card ?? /картой/i.test(offer.condition || ""),
+  })) },
 ]));
 
 export const mealCategories = [
@@ -101,7 +105,17 @@ const dishes = [
   ["drinks", "Безалкогольные напитки", "other", { juice: 3, water: 3, soda: 2 }],
 ];
 
-export const meals = dishes.map(([id, name, category, ingredients]) => ({ id, name, category, ingredients }));
+const readyMeals = new Set(["olivier", "shuba", "crab"]);
+export const meals = dishes.map(([id, name, category, ingredients]) => ({
+  id, name, category, ingredients, ready: readyMeals.has(id) ? id : null,
+}));
+
+export const analogs = {
+  tomato: ["cherry"], cherry: ["tomato"], trout: ["herring"], herring: ["trout", "mackerel"],
+  mackerel: ["herring"], breast: ["pork"], cheese: ["parmesan"], parmesan: ["cheese"],
+  mandarin: ["apple", "grape"], apple: ["mandarin"], grape: ["apple"],
+  fries: ["wedges"], wedges: ["fries"], soda: ["juice", "water"], juice: ["soda", "water"],
+};
 
 export const tasks = [
   "Составить меню и список гостей", "Проверить запасы дома", "Купить консервы и соусы",

@@ -1,8 +1,11 @@
-import { compareProducts, mealCategories, meals, products, sources, stages, tasks } from "./data.js";
+import { analogs, compareProducts, mealCategories, meals, products, sources, stages, tasks } from "./data.js";
 import {
-  cleanNumber, confirmedOffers, fishEstimate, groupExpenses, purchaseLines, publicOffer,
+  cleanNumber, confirmedOffers, effectiveMeals, fishEstimate, groupExpenses, mealQuantities,
+  necessaryQuantities, offerFor, purchaseDate, purchaseLines, publicOffer, quoteFor, quoteStatus,
   readState, selectOffer, storageKey, totals, tripEstimate, unitPrice, updateItem,
 } from "./model.js";
+import { recipeEstimate } from "./planner.js";
+import { asBackup, asCsv, dateOnly, normalizeState, parseBackup } from "./state-io.js";
 
 const paths = {
   sprig: '<path d="M5 21c4-5 7-10 13-16M10 15C5 15 3 12 4 9c4 0 6 2 6 6Zm4-5c-3-3-2-6 1-8 2 3 2 6-1 8Zm-3 6c3-4 7-5 10-3-1 4-5 5-10 3Zm5-7c1-3 3-5 6-5 0 3-3 5-6 5Z"/>',
@@ -47,14 +50,24 @@ const activeAliases = { compare: "plan", fish: "plan", check: "plan", sources: "
 const storage = {
   getItem(key) { return window.localStorage.getItem(key); },
 };
-const state = readState(storage);
+const state = normalizeState(readState(storage));
 let mealCategory = "all";
 let recipeId = "";
 let noticeTimer;
 let activeView;
+let family;
+let extras;
+let familyLoader;
+let extrasLoader;
+let shoppingMode = false;
+let catalogReady = false;
 const openCart = new Set();
 
 function persist() {
+  if (family?.active) {
+    family.capture(state);
+    return;
+  }
   try {
     localStorage.setItem(storageKey, JSON.stringify(state));
   } catch {
@@ -70,13 +83,16 @@ function announce(message) {
 }
 
 function currentHash() {
-  return location.hash.slice(1);
+  return location.hash.slice(1).split("?")[0];
 }
 
 function route() {
   const hash = currentHash();
   if (hash === "main") return;
-  const id = activeAliases[hash] || (["menu", "smart", "basket", "plan"].includes(hash) ? hash : "menu");
+  const id = activeAliases[hash] || (["menu", "smart", "basket", "plan", "family"].includes(hash) ? hash : "menu");
+  if (id === "smart" && !catalogReady) initCatalog();
+  if (id === "plan") loadExtras();
+  if (id === "family") loadFamily();
   document.querySelectorAll(".view").forEach(view => { view.hidden = view.id !== id; });
   document.querySelectorAll(".nav-inner a").forEach(link => {
     if (link.hash === "#" + id) link.setAttribute("aria-current", "page");
@@ -101,10 +117,10 @@ function renderMeals() {
   byId("meal-filters").innerHTML = mealCategories.map(([id, name]) =>
     `<button type="button" class="chip" data-category="${id}" aria-pressed="${id === mealCategory}">${name}</button>`
   ).join("");
-  byId("meal-grid").innerHTML = meals.filter(meal => mealCategory === "all" || meal.category === mealCategory).map(meal =>
+  byId("meal-grid").innerHTML = effectiveMeals(state).filter(meal => mealCategory === "all" || meal.category === mealCategory).map(meal =>
     `<article class="meal-card" data-meal-id="${meal.id}" data-selected="false">
       <button type="button" class="meal-thumb" data-recipe="${meal.id}" aria-label="Состав блюда «${escape(meal.name)}»">
-        <img src="${food(meal.id)}" width="420" height="420" loading="lazy" decoding="async" alt="">
+        ${meals.some(entry => entry.id === meal.id) ? `<img src="${food(meal.id + "-thumb")}" width="252" height="252" loading="lazy" decoding="async" alt="">` : icon("utensils")}
       </button>
       <div class="meal-info"><h3 class="meal-title">${escape(meal.name)}</h3>
         <button type="button" data-recipe="${meal.id}">Состав ${icon("chevron")}</button>
@@ -131,17 +147,31 @@ function updateMeals() {
 }
 
 function renderRecipe() {
-  const meal = meals.find(entry => entry.id === recipeId);
+  const meal = effectiveMeals(state).find(entry => entry.id === recipeId);
+  if (!meal) return;
   byId("recipe-heading").textContent = meal.name;
-  byId("recipe-image").src = food(meal.id);
-  byId("recipe-portions").textContent = "Ингредиенты · " + state.guests + " " +
-    word(state.guests, { one: "гость", few: "гостя", many: "гостей", other: "гостя" });
-  byId("recipe-ingredients").innerHTML = Object.entries(meal.ingredients).map(([id, quantity]) => {
+  const image = byId("recipe-image");
+  image.hidden = !meals.some(entry => entry.id === meal.id);
+  if (!image.hidden) image.src = food(meal.id);
+  const settings = state.mealSettings[meal.id];
+  const servings = settings?.servings ?? state.guests;
+  byId("recipe-portions").textContent = "Ингредиенты · " + servings + " " +
+    word(servings, { one: "порция", few: "порции", many: "порций", other: "порции" });
+  byId("recipe-options").innerHTML = `<label>Порции<input id="recipe-servings" type="number" min="1" max="250" step="1" value="${settings?.servings ?? ""}" placeholder="${state.guests} по гостям"></label>` +
+    (meal.ready ? `<label>Способ<select id="recipe-mode">${option("cook", "Готовить дома", settings?.mode !== "ready")}${option("ready", "Купить готовое", settings?.mode === "ready")}</select></label>` : "");
+  const quantities = mealQuantities(state, meal);
+  byId("recipe-ingredients").innerHTML = Object.entries(quantities).map(([id, quantity]) => {
     const product = products[id];
-    const scaled = quantity * state.guests / 6;
-    const need = ["шт.", "уп."].includes(product.unit) ? Math.ceil(scaled) : scaled;
-    return `<li><span>${product.name}</span><strong>${sizeText(need, product.unit)}</strong></li>`;
+    const need = ["шт.", "уп."].includes(product.unit) ? Math.ceil(quantity) : quantity;
+    return `<li><span>${product.name}${state.selected.includes(meal.id) && !state.items[id]?.omitted ? " · в списке" : ""}</span><strong>${sizeText(need, product.unit)}</strong></li>`;
   }).join("");
+  const estimate = quantities => {
+    const price = recipeEstimate(state, quantities);
+    return summaryValue(price.total, price.unknown) + (price.unknown ? " · позиций без цены: " + price.unknown : "");
+  };
+  byId("recipe-price").textContent = meal.ready
+    ? "Дома: " + estimate(Object.fromEntries(Object.entries(meal.ingredients).map(([id, n]) => [id, n * servings / 6]))) + " · Готовое: " + estimate({ [meal.ready]: servings * .17 })
+    : "Покупка ингредиентов: " + estimate(quantities);
   byId("dialog-select").dataset.select = meal.id;
   byId("dialog-select").textContent = state.selected.includes(meal.id) ? "Убрать из меню" : "Добавить в меню";
 }
@@ -159,14 +189,15 @@ function filterText(value) {
 }
 
 function initCatalog() {
+  catalogReady = true;
   const categories = [...new Set(Object.values(products).map(product => product.category))].sort((a, b) => a.localeCompare(b, "ru"));
   const stores = [...new Set(Object.values(products).flatMap(product => product.offers.map(offer => offer.store)))].sort((a, b) => a.localeCompare(b, "ru"));
   byId("catalog-category").insertAdjacentHTML("beforeend", categories.map(label => option(label, label)).join(""));
   byId("catalog-store").insertAdjacentHTML("beforeend", stores.map(label => option(label, label)).join(""));
-  byId("price-sources").innerHTML = `<p>Источники проверены 7 декабря 2026 года. Онлайн-цены зависят от адреса и условий магазина. Сортировка сравнивает цену одной покупки, а лучший вариант для товара — цену за кг, литр или штуку среди сопоставимых опубликованных предложений.</p>
-    <p>Условия карты отмечены в предложениях. Архив и рыночные ориентиры исключены из автоподстановки. Цены Food City на 27 декабря уточняются у продавцов.</p>
+  byId("price-sources").innerHTML = `<p>Последняя проверка 7 декабря 2026 года. Сводка показывает цену одной упаковки или весовой единицы. Внутри предложения есть цена за кг, литр или штуку и сведения об источнике.</p>
+    <p>Корзина сравнивает полную стоимость нужной партии. Акции с известным сроком учитываются в пределах этого срока. Через 14 дней цена без срока требует перепроверки. Цены Food City на 27 декабря уточняются у продавцов.</p>
     <ul class="source-list">${sources.map(([name, url]) => `<li><a class="text-link" href="${escape(url)}" target="_blank" rel="noopener noreferrer">${escape(name)}</a></li>`).join("")}</ul>`;
-  for (const id of ["catalog-category", "catalog-store", "catalog-stage", "catalog-sort", "catalog-verified"]) {
+  for (const id of ["catalog-category", "catalog-store", "catalog-stage", "catalog-sort", "catalog-verified", "catalog-sale", "catalog-needed"]) {
     byId(id).addEventListener("change", renderCatalog);
   }
   byId("catalog-search").addEventListener("input", renderCatalog);
@@ -176,24 +207,32 @@ function initCatalog() {
 const statuses = {
   published: "Опубликованная цена", unavailable: "Цена не опубликована",
   market: "Ориентир рынка", archive: "Архив предложения", reference: "Наличие уточнить",
+  stale: "Нужно перепроверить цену", future: "Акция ещё не началась",
 };
 
-function offerMarkup(product, offer) {
-  const label = statuses[offer.kind];
+function offerMarkup(product, offer, amount = null) {
+  const label = statuses[quoteStatus(offer)];
   const price = offer.range ? offer.range + " ₽/кг" : offer.price == null ? "Цена неизвестна" : formatPrice(offer.price);
   const perUnit = unitPrice(offer);
   const linkLabel = offer.sourceType === "card" ? "Карточка товара" : offer.sourceType === "listing" ? "Каталог магазина" : "Открыть источник";
   return `<div class="offer">
     <div class="offer-main">
       <strong>${escape(offer.store)} · ${escape(offer.title)}</strong>
-      <span class="offer-unit">${escape(offer.pack || (offer.size ? sizeText(offer.size, product.unit) : "Фасовку уточнить"))}${perUnit != null ? " · " + formatPrice(perUnit) + "/" + product.unit : ""}</span>
+      <span class="offer-unit">${escape(offer.pack || (offer.size ? sizeText(offer.size, product.unit) : "Фасовку уточнить"))}${perUnit != null ? " · " + formatPrice(perUnit) + "/" + (offer.weight ? "кг" : product.unit) : ""}</span>
       <span class="offer-status" data-public="${publicOffer(offer)}">${label}${offer.condition ? " · " + escape(offer.condition) : ""}</span>
       <a class="text-link" href="${escape(offer.url)}" target="_blank" rel="noopener noreferrer">${linkLabel}</a>
     </div>
     <div class="offer-action"><span>${price}</span>
-      <button class="button button-light" type="button" data-add-product="${product.id}" data-offer="${offer.key}">В корзину</button>
+      ${amount !== null ? `<button class="button button-light" type="button" data-pick="${offer.key}" data-product-id="${product.id}">Выбрать</button>` : `<button class="button button-light" type="button" data-add-product="${product.id}" data-offer="${offer.key}">В корзину</button>`}
     </div>
-    <p class="offer-note">Проверено 07.12.2026${offer.note ? " · " + escape(offer.note) : ""}</p>
+    <p class="offer-note">${[
+      amount === null ? "" : (quoteFor(product,offer,amount,state.cards) ? formatPrice(quoteFor(product,offer,amount,state.cards).total) + " за нужный объём" : "Условия или цена требуют уточнения"),
+      offer.regularPrice ? "Обычная цена " + formatPrice(offer.regularPrice) : "",
+      offer.minQuantity ? "От " + offer.minQuantity + (offer.loose ? " " + product.unit : " уп.") : "",
+      offer.maker ? "Производитель " + offer.maker : "", "Проверено " + offer.checkedAt, offer.region,
+      offer.availability === "in" ? "В наличии в источнике" : offer.availability === "out" ? "Товар закончился" : "Наличие уточняется",
+      offer.validFrom ? "С " + offer.validFrom : "", offer.validTo ? "До " + offer.validTo : "", offer.note,
+    ].filter(Boolean).map(escape).join(" · ")}</p>
   </div>`;
 }
 
@@ -204,18 +243,23 @@ function renderCatalog() {
   const stage = byId("catalog-stage").value;
   const sort = byId("catalog-sort").value;
   const verified = byId("catalog-verified").checked;
+  const sale = byId("catalog-sale").checked;
+  const needed = byId("catalog-needed").checked ? necessaryQuantities(state) : null;
   const opened = new Set([...byId("catalog-list").querySelectorAll("details[open]")].map(el => el.dataset.product));
   const result = Object.values(products).flatMap(product => {
     if (category && product.category !== category) return [];
     if (stage && product.stage !== stage) return [];
-    const offers = product.offers.filter(offer => (!store || offer.store === store) && (!verified || publicOffer(offer)));
-    if ((store || verified) && !offers.length) return [];
+    if (needed && !needed[product.id]) return [];
+    const offers = product.offers.filter(offer => (!store || offer.store === store) && (!verified || quoteStatus(offer) === "published") &&
+      (!sale || quoteStatus(offer) === "published" && (offer.card || (offer.regularPrice > offer.price) || offer.minQuantity)));
+    if ((store || verified || sale) && !offers.length) return [];
     const queryWords = query.split(/\s+/).filter(Boolean);
     const searchable = filterText([product.name, product.category, ...offers.map(offer => offer.title + " " + offer.store)].join(" "));
     if (!queryWords.every(token => searchable.includes(token))) return [];
-    const compatible = confirmedOffers(product, offers.filter(offer => offer.size > 0));
-    const best = compatible.find(offer => !offer.condition) || compatible[0] || offers.find(publicOffer);
-    return [{ product, offers, best }];
+    const compatible = offers.filter(offer => quoteStatus(offer) === "published").sort((a,b) => a.price - b.price);
+    const best = compatible[0];
+    const quick = compatible.find(offer => quoteFor(product,offer,offer.size,state.cards));
+    return [{ product, offers, best, quick }];
   });
   result.sort((a, b) => {
     if (sort === "name") return a.product.name.localeCompare(b.product.name, "ru");
@@ -224,19 +268,27 @@ function renderCatalog() {
   });
 
   byId("catalog-count").textContent = result.length + " из " + Object.keys(products).length;
-  byId("catalog-list").innerHTML = result.map(({ product, offers, best }) => `
+  byId("catalog-list").innerHTML = result.map(({ product, offers, best, quick }) => {
+    const archive = offers.filter(offer => quoteStatus(offer) === "archive");
+    const present = offers.filter(offer => !archive.includes(offer));
+    return `
+    <div class="catalog-entry">
     <details class="catalog-row" data-product="${product.id}" ${opened.has(product.id) ? "open" : ""}>
       <summary>
         <span class="catalog-name">${product.name}<small>${stages[product.stage].short} · ${offers.length} предл.</small></span>
-        <span class="catalog-price"><strong>${best ? formatPrice(best.price) : "Цена неизвестна"}</strong>${best ? "<small>" + escape(best.store) + (best.condition ? " · по карте" : "") + "</small>" : ""}</span>
+        <span class="catalog-price"><strong>${best ? formatPrice(best.price) : "Цена неизвестна"}</strong>${best ? "<small>" + escape(best.store) + (best.card ? " · по карте" : best.condition ? " · условия" : "") + "</small>" : ""}</span>
       </summary>
       <div class="offers">
         ${best ? offerMarkup(product, best) : ""}
-        ${offers.filter(offer => offer !== best).map(offer => offerMarkup(product, offer)).join("")}
+        ${present.filter(offer => offer !== best).map(offer => offerMarkup(product, offer)).join("")}
+        ${archive.length ? `<details class="nested-panel"><summary>История цен</summary><div>${archive.map(offer => offerMarkup(product,offer)).join("")}</div></details>` : ""}
         ${offers.length ? "" : `<p class="empty">Сопоставимое предложение с опубликованной ценой пока не найдено.</p>
           <button type="button" class="button button-light" data-add-product="${product.id}">Добавить без цены</button>`}
       </div>
-    </details>`).join("") || '<p class="empty">По этому запросу ничего не найдено.</p>';
+    </details>
+    <button class="icon-button catalog-add" type="button" aria-label="Добавить ${escape(product.name)}" data-add-product="${product.id}" ${quick ? 'data-offer="' + quick.key + '"' : ""}>${icon("plus")}</button>
+    </div>`;
+  }).join("") || '<p class="empty">По этому запросу ничего не найдено.</p>';
 }
 
 const stageOptions = active => option("", "Выбрать дату", !active) + Object.entries(stages).map(([key, stage]) => option(key, stage.dates, key === active)).join("");
@@ -248,7 +300,7 @@ function cartMarkup(line) {
   const item = state.items[id];
   const pack = offer?.size && line.packs ? " × " + sizeText(offer.size, product.unit) : "";
   const quantity = product ? (line.packs ? number.format(line.quantity) + " уп." + pack : sizeText(line.quantity, product.unit)) : number.format(line.quantity) + " шт.";
-  const note = [quantity, line.store, line.stage ? stages[line.stage].dates : ""].filter(Boolean).join(" · ");
+  const note = [quantity, line.stage || line.date ? purchaseDate(line) : "", line.home ? "Уже дома" : ""].filter(Boolean).join(" · ");
   const choices = product ? `<label class="wide">Предложение<select data-field="offer">
     ${option("", "Без выбранного товара или магазина", !offer)}
     ${product.offers.map(entry => option(entry.key, entry.store + " · " + entry.title + (entry.price !== null && publicOffer(entry) ? " · " + formatPrice(entry.price) : ""), entry.key === offer?.key)).join("")}
@@ -257,16 +309,21 @@ function cartMarkup(line) {
   return `<article class="cart-row" data-cart-id="${escape(id)}" data-bought="${Boolean(bought)}">
     <div class="cart-row-top">
       <label class="check-inline"><input type="checkbox" data-field="bought" ${bought ? "checked" : ""}><span class="cart-name">${escape(name)}<small>${escape(note)}</small></span></label>
-      <strong class="row-total">${line.total === null ? "Без цены" : formatPrice(line.total)}</strong>
+      ${product ? `<button type="button" class="row-total cart-price-button" data-action="offer-choices" aria-label="Предложения для ${escape(name)}">${line.total === null ? "Без цены" : formatPrice(line.total)}<small>${escape(line.store || "Выбрать магазин")}</small></button>` : `<strong class="row-total">${line.total === null ? "Без цены" : formatPrice(line.total)}</strong>`}
     </div>
-    <details class="cart-editor" ${openCart.has(id) ? "open" : ""}>
+    ${offer?.url ? `<div class="cart-meta"><a class="text-link" href="${escape(offer.url)}" target="_blank" rel="noopener noreferrer">${offer.sourceType === "card" ? "Карточка товара" : "Источник цены"}</a><span>${line.price == null ? "" : formatPrice(line.price) + (line.packs ? " / уп." : product ? " / " + product.unit : " / шт.")}</span></div>` : ""}
+    <details class="cart-editor" ${shoppingMode || openCart.has(id) ? "open" : ""}>
       <summary>Редактировать</summary>
       <div class="cart-fields">
         ${choices}
         ${input(line.packs ? "Упаковок" : product ? "Количество, " + product.unit : "Количество", "quantity", line.quantity, 10000, 0.001, line.packs ? 1 : "any")}
         ${input(priceLabel, "price", line.price, 1000000, 0, ".01")}
+        ${input("Фактическая цена за единицу, ₽", "actualPrice", line.actualPrice, 1000000, 0, ".01")}
+        <label class="check-inline"><input data-field="home" type="checkbox" ${line.home ? "checked" : ""}> Уже дома</label>
         <label class="wide">План покупки<select data-field="stage">${stageOptions(line.stage)}</select></label>
+        <label class="wide">Конкретная дата<input type="date" data-field="date" value="${escape(line.date)}"></label>
         ${product && recipeQuantity ? `<p class="muted wide">По меню нужно ${sizeText(recipeQuantity, product.unit)}.</p>` : ""}
+        ${product && analogs[id]?.length ? `<label class="wide">Аналог<select data-field="substitute">${option("", "Использовать исходный продукт")}${analogs[id].map(sku => option(sku, products[sku].name)).join("")}</select></label>` : ""}
         ${publicOffer(offer) && item?.price !== undefined ? '<button type="button" class="button button-light" data-action="reset-price">Взять цену магазина</button>' : ""}
         <button type="button" class="button button-plain remove" data-action="remove">Убрать</button>
       </div>
@@ -284,9 +341,19 @@ function updateCart(preserveFocus = false) {
     else openCart.delete(id);
   }
   const lines = purchaseLines(state);
-  const { sum, unknown, perPerson, remaining } = totals(lines, state);
-  const bought = lines.filter(line => line.bought).length;
-  byId("cart-list").innerHTML = lines.map(cartMarkup).join("") || '<p class="empty">Корзина пуста. Выберите блюда в <a class="text-link" href="#menu">меню</a> или товары в <a class="text-link" href="#smart">каталоге</a>.</p>';
+  const { sum, unknown, perPerson, remaining, actual, saving } = totals(lines, state);
+  const bought = lines.filter(line => line.bought || line.home).length;
+  const field = byId("shop-filter");
+  const shop = field.value;
+  field.innerHTML = option("", "Все магазины", shop === "") + [...new Set(lines.map(line => line.store || "Без выбранного магазина"))].map(store => option(store, store, store === shop)).join("");
+  const search = filterText(byId("shop-search").value);
+  const stage = byId("shop-stage").value;
+  const day = byId("shop-day").value;
+  const visible = shoppingMode ? lines.filter(line => (!field.value || field.value === (line.store || "Без выбранного магазина")) &&
+    (stage === "all" || stage === (line.stage || "")) && (!day || day === line.date) && filterText(line.name).includes(search)) : lines;
+  byId("cart-list").innerHTML = visible.map(cartMarkup).join("") || (lines.length
+    ? '<p class="empty">Подходящих позиций нет.</p>'
+    : '<p class="empty">Корзина пуста. Выберите блюда в <a class="text-link" href="#menu">меню</a> или товары в <a class="text-link" href="#smart">каталоге</a>.</p>');
   if (preserveFocus && previousId && previousField) {
     const row = [...byId("cart-list").children].find(element => element.dataset.cartId === previousId);
     row?.querySelector('[data-field="' + previousField + '"]')?.focus({ preventScroll: true });
@@ -296,7 +363,10 @@ function updateCart(preserveFocus = false) {
   byId("cart-total").textContent = summaryValue(sum, unknown);
   byId("menu-total").textContent = summaryValue(sum, unknown);
   byId("cart-per-person").textContent = "На гостя · " + summaryValue(perPerson, unknown);
+  byId("cart-actual").textContent = "Введённые фактические расходы · " + formatPrice(actual);
+  byId("cart-saving").textContent = saving ? (saving > 0 ? "Экономия по введённым ценам · " : "Перерасход по введённым ценам · ") + formatPrice(Math.abs(saving)) : "";
   byId("cart-remaining").textContent = (remaining < 0 ? "Сверх бюджета · " : "Остаток бюджета · ") + formatPrice(Math.abs(remaining));
+  byId("cart-actual-remaining").textContent = lines.some(line => line.actual != null) ? "Бюджет минус фактические расходы · " + formatPrice(state.budget - actual) : "";
   byId("cart-unknown").textContent = unknown ? "Позиций без цены: " + unknown + ". Сумма предварительная." : "";
   byId("bought-count").textContent = "Куплено " + bought + " из " + lines.length;
   byId("bought-progress").max = lines.length || 1;
@@ -308,6 +378,8 @@ function updateCart(preserveFocus = false) {
     `<li><span>${escape(name)}${group.unpriced ? " · без цены: " + group.unpriced : ""}</span><strong>${summaryValue(group.amount, group.unpriced)}</strong></li>`
   ).join("")}</ul></div>`;
   byId("cart-breakdown").innerHTML = lines.length ? '<div class="expenses">' + breakdown("store", "Магазины") + breakdown("stage", "Даты") + "</div>" : '<p class="muted">Когда добавите продукты, здесь появятся суммы.</p>';
+  byId("telegram-list").href = "https://t.me/share/url?" + new URLSearchParams({ url:new URL(".",location.href).href, text:shoppingText(lines) });
+  if (activeView === "plan") extras?.render(lines);
   persist();
 }
 
@@ -321,48 +393,61 @@ function updateCartField(field) {
     field.value = line.quantity;
     return;
   }
-  if (key === "price" && !field.checkValidity()) {
-    field.value = line.price ?? "";
+  if (["price","actualPrice"].includes(key) && !field.checkValidity()) {
+    field.value = line[key] ?? "";
     return;
   }
 
   if (line.product) {
     if (key === "offer") selectOffer(state, id, line.product.offers.find(offer => offer.key === value), false);
     if (key === "bought") updateItem(state, id, { bought: field.checked });
+    if (key === "home") updateItem(state, id, { home: field.checked });
     if (key === "price") updateItem(state, id, { price: cleanNumber(value, 1e6), offerKey: line.offer?.key ?? null });
+    if (key === "actualPrice") updateItem(state, id, { actualPrice: cleanNumber(value, 1e6) });
+    if (key === "substitute" && analogs[id]?.includes(value)) {
+      updateItem(state, id, { substitute: value });
+      if (!line.recipeQuantity) {
+        updateItem(state, id, { omitted: true });
+        updateItem(state, value, { omitted: false, extra: (state.items[value]?.extra || 0) + line.amount });
+      }
+      announce(line.name + " → " + products[value].name);
+    }
     if (key === "stage") updateItem(state, id, { stage: value });
+    if (key === "date") updateItem(state, id, { date: dateOnly(value) ? value : undefined });
     if (key === "quantity") updateItem(state, id, { extra: Number(value) * line.size - line.recipeQuantity, offerKey: line.offer?.key ?? null });
   } else {
     const row = state.custom.find(entry => entry.id === id);
-    row[key] = key === "bought" ? field.checked : ["quantity", "price"].includes(key) ? cleanNumber(value) : value.trim();
+    row[key] = ["bought","home"].includes(key) ? field.checked : ["quantity","price","actualPrice"].includes(key) ? cleanNumber(value) : value.trim();
   }
   updateCart(true);
 }
 
-function shoppingText() {
-  const lines = purchaseLines(state);
+function shoppingText(lines = purchaseLines(state)) {
   const total = totals(lines, state);
   return [
     "Новогодний стол 2027 · " + state.guests + " чел.",
     ...lines.map(line => {
       const qty = line.product ? (line.packs ? number.format(line.quantity) + " уп." + (line.offer?.size ? " × " + sizeText(line.size, line.product.unit) : "") : sizeText(line.quantity, line.product.unit)) : number.format(line.quantity) + " шт.";
-      return `[${line.bought ? "✓" : " "}] ${line.name} — ${qty}${line.store ? " · " + line.store : ""}${line.stage ? " · " + stages[line.stage].dates : ""} · ${line.total == null ? "цена неизвестна" : formatPrice(line.total)}`;
+      return `[${line.bought ? "✓" : " "}] ${line.name} — ${qty}${line.store ? " · " + line.store : ""}${line.stage || line.date ? " · " + purchaseDate(line) : ""} · ${line.total == null ? "цена неизвестна" : formatPrice(line.total)}${line.home ? " · есть дома" : ""}`;
     }),
     "Сумма по указанным ценам: " + formatPrice(total.sum) + (total.unknown ? " · Без цены: " + total.unknown : ""),
   ].join("\n");
 }
 
-function downloadList() {
+function download(content, filename, type = "text/plain;charset=utf-8") {
   const link = document.createElement("a");
-  link.href = URL.createObjectURL(new Blob([shoppingText()], { type: "text/plain;charset=utf-8" }));
-  link.download = "novogodniy-spisok-2027.txt";
+  link.href = URL.createObjectURL(new Blob([content], { type }));
+  link.download = filename;
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 5000);
   announce("Список подготовлен к скачиванию.");
 }
 
-async function shareList() {
-  const text = shoppingText();
+function downloadList() {
+  download(shoppingText(), "novogodniy-spisok-2027.txt");
+}
+
+async function shareList(text = shoppingText()) {
   try {
     if (navigator.share) {
       await navigator.share({ title: "Новогодний список покупок", text });
@@ -375,7 +460,7 @@ async function shareList() {
     await navigator.clipboard.writeText(text);
     announce("Список покупок скопирован.");
   } catch {
-    downloadList();
+    download(text, "novogodniy-spisok-2027.txt");
   }
 }
 
@@ -420,7 +505,7 @@ function initPlan() {
 }
 
 function retailForTrip(product) {
-  return confirmedOffers(product).find(offer => offer.loose && offer.size === 1 && !offer.condition);
+  return confirmedOffers(product).find(offer => quoteStatus(offer) === "published" && offer.loose && offer.size === 1 && !offer.condition);
 }
 
 function updateTaskStatus() {
@@ -444,9 +529,131 @@ function updateCalculators() {
   persist();
 }
 
+function showAction(title, markup) {
+  byId("action-heading").textContent = title;
+  byId("action-body").innerHTML = markup;
+  if (!byId("action-dialog").open) byId("action-dialog").showModal();
+  return byId("action-body");
+}
+
+function openOfferOptions(id) {
+  const line = purchaseLines(state).find(row => row.id === id);
+  if (!line?.product) return;
+  const best = offerFor(line.product, null, line.amount, state.cards);
+  showAction(line.name, `<div class="action-toolbar">
+    ${best ? `<button class="button" type="button" data-pick="${best.key}" data-product-id="${id}">Самый выгодный</button>` : ""}
+    <button class="button button-light" type="button" data-pick="" data-product-id="${id}">Своя цена</button>
+    </div><div class="offers">${line.product.offers.map(offer => offerMarkup(line.product, offer, line.amount)).join("")}</div>`);
+}
+
+function editRecipe(id) {
+  const meal = effectiveMeals(state).find(item => item.id === id);
+  if (byId("recipe-dialog").open) byId("recipe-dialog").close();
+  const options = Object.values(products).sort((a,b) => a.name.localeCompare(b.name,"ru"))
+    .map(item => [item.id, item.name + " · " + item.unit]);
+  const row = (sku, quantity) => `<div class="recipe-edit-row">
+    <label>Продукт<select name="ingredient">${option("", "Выбрать продукт", !sku)}${options.map(([key,label]) => option(key,label,key === sku)).join("")}</select></label>
+    <label>Количество<input name="amount" type="number" step="any" min=".001" max="500" value="${escape(quantity)}"></label>
+    <button class="icon-button recipe-del" type="button" aria-label="Убрать ингредиент">×</button></div>`;
+  const body = showAction(meal ? "Изменить рецепт" : "Своё блюдо", `<form class="action-form">
+    <label>Название<input name="title" maxlength="90" value="${escape(meal?.name)}" required></label>
+    <p class="muted">Укажите количество для шести порций в единицах рядом с продуктом.</p>
+    <div class="recipe-edit-rows">${meal ? Object.entries(meal.ingredients).map(([sku,n]) => row(sku,n)).join("") : row("", "")}</div>
+    <p class="muted action-error" role="status"></p><div class="action-toolbar">
+    <button type="button" class="button button-light append-ingredient">Добавить ингредиент</button>
+    <button type="submit" class="button">Сохранить рецепт</button></div></form>`);
+  const form = body.querySelector("form");
+  form.addEventListener("click", event => {
+    if (event.target.closest(".append-ingredient") && form.querySelectorAll(".recipe-edit-row").length < 40) {
+      form.querySelector(".recipe-edit-rows").insertAdjacentHTML("beforeend", row("", ""));
+      form.querySelector(".recipe-edit-row:last-child select").focus();
+    }
+    event.target.closest(".recipe-del")?.closest(".recipe-edit-row")?.remove();
+  });
+  form.addEventListener("submit", event => {
+    event.preventDefault();
+    const data = new FormData(form);
+    const name = data.get("title").trim();
+    const ingredients = Object.create(null);
+    const amounts = data.getAll("amount");
+    data.getAll("ingredient").forEach((sku,i) => {
+      const number = cleanNumber(amounts[i],500);
+      if (Object.hasOwn(products,sku) && number) ingredients[sku] = (ingredients[sku] || 0) + number;
+    });
+    if (!name || !Object.keys(ingredients).length) {
+      form.querySelector(".action-error").textContent = "Укажите название и количество хотя бы одного ингредиента.";
+      return;
+    }
+    state.recipes[meal?.id || "recipe-" + crypto.randomUUID()] = { name, ingredients };
+    mealCategory = "all";
+    byId("action-dialog").close();
+    renderMeals();
+    updateCart();
+    announce("Рецепт сохранён.");
+  });
+}
+
+function showRemoved() {
+  const rows = [
+    ...Object.entries(state.items).flatMap(([id,item]) => item.omitted || item.substitute ? [[id,products[id].name]] : []),
+    ...state.custom.filter(item => item.omitted).map(item => [item.id,item.name]),
+  ];
+  showAction("Убранные и заменённые позиции", rows.length ? `<ul class="plain-rows">${rows.map(([id,name]) =>
+    `<li><span>${escape(name)}</span><button class="button button-light" type="button" data-restore-item="${escape(id)}">Вернуть</button></li>`).join("")}</ul>`
+    : '<p class="empty">Список пуст.</p>');
+}
+
+function adoptState(raw) {
+  const latest = normalizeState(raw);
+  const previousRecipes = JSON.stringify(state.recipes);
+  Object.assign(state, latest);
+  if (JSON.stringify(state.recipes) !== previousRecipes) renderMeals();
+  else updateMeals();
+  byId("budget-input").value = state.budget;
+  for (const field of byId("plan").querySelectorAll("[data-field]")) {
+    if (field === document.activeElement) continue;
+    const [key,i,j] = field.dataset.field.split("-");
+    field.value = (key === "compare" ? state.compare[i][j] : key === "fish" ? state.fish[i] : state[key]) ?? "";
+  }
+  updateTaskStatus();
+  updateCalculators();
+  updateCart();
+  if (catalogReady && activeView === "smart") renderCatalog();
+}
+
+function loadExtras() {
+  if (!extrasLoader) extrasLoader = import("./plan-ui.js").then(({ mountPlan }) => {
+    extras = mountPlan({ state, escape, byId, option, formatPrice, sizeText, updateCart, announce,
+      showAction, download, shareList, shoppingText, icon });
+    extras.render(purchaseLines(state));
+  }).catch(() => { announce("Не удалось открыть дополнительные инструменты. Попробуйте перезагрузить страницу."); extrasLoader = null; });
+  else extras?.render(purchaseLines(state));
+}
+
+function loadFamily() {
+  if (familyLoader) return;
+  familyLoader = import("./family-ui.js").then(({ mountFamily }) => {
+    family = mountFamily({ state, root:byId("family-panel"), escape, announce, adoptState });
+    family.start();
+  }).catch(() => { byId("family-panel").textContent = "Семейный раздел не загрузился. Перезагрузите страницу."; familyLoader = null; });
+}
+
+function protectViewer(event) {
+  if (family?.canEdit !== false) return;
+  const target = event.target;
+  const editing = event.type === "click"
+    ? target.closest("[data-select],[data-add-product],[data-pick],[data-restore-item],[data-trip-size],#optimizer-apply,[data-map-move],#barcode-add,[data-action=guests-more],[data-action=guests-less],[data-action=new-recipe],[data-action=edit-recipe],[data-action=reset-price],[data-action=remove],[data-action=reset-tasks]")
+    : target.closest("#cart-list,#budget-input,#backup-file,#manual-form,#calendar-panel,#recipe-options,#check,#comparison-rows,#travel-fields,#fish-fields,#optimizer,#maps-panel");
+  if (!editing) return;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  if (event.type !== "click") adoptState(state);
+  announce("В семейном списке у вас доступ для просмотра.");
+}
+["click","change","submit","input"].forEach(type => document.addEventListener(type,protectViewer,true));
+
 document.querySelectorAll("[data-icon]").forEach(node => { node.innerHTML = icon(node.dataset.icon); });
 renderMeals();
-initCatalog();
 initPlan();
 byId("budget-input").value = state.budget;
 byId("budget-input").addEventListener("change", ({ target }) => {
@@ -476,9 +683,40 @@ byId("manual-form").addEventListener("submit", event => {
   announce("Покупка добавлена.");
 });
 byId("recipe-dialog").addEventListener("close", () => { recipeId = ""; });
+byId("recipe-options").addEventListener("change", ({ target }) => {
+  if (!recipeId || !target.checkValidity()) return;
+  const settings = { ...state.mealSettings[recipeId] };
+  if (target.id === "recipe-servings") settings.servings = cleanNumber(target.value,250);
+  if (target.id === "recipe-mode") settings.mode = target.value;
+  state.mealSettings[recipeId] = settings;
+  const id = target.id;
+  renderRecipe();
+  byId(id)?.focus();
+  updateCart();
+});
+byId("shop-filter").addEventListener("change", () => updateCart());
+byId("shop-stage").addEventListener("change", () => updateCart());
+byId("shop-day").addEventListener("change", () => updateCart());
+byId("shop-search").addEventListener("input", () => updateCart());
+byId("backup-file").addEventListener("change", async ({ target }) => {
+  const file = target.files[0];
+  if (!file) return;
+  target.value = "";
+  try {
+    if (file.size > 750000) throw new Error("Максимальный размер файла — 750 КБ.");
+    const backup = parseBackup(await file.text(), file.name);
+    const body = showAction("Восстановить из файла", `<p>${backup.full ? "JSON заменит текущее меню, покупки и настройки." : "Позиции из файла будут добавлены к текущим покупкам."}</p>
+      <button class="button" type="button" id="confirm-restore">Восстановить</button>`);
+    body.querySelector("#confirm-restore").onclick = () => {
+      byId("action-dialog").close();
+      adoptState(backup.full ? backup.state : { ...state, custom: [...state.custom, ...backup.state.custom] });
+      announce("Список восстановлен.");
+    };
+  } catch (error) { announce(error instanceof SyntaxError ? "Файл JSON повреждён." : error.message); }
+});
 
 document.addEventListener("click", event => {
-  const button = event.target.closest("[data-action],[data-category],[data-recipe],[data-select],[data-add-product],[data-show-stage],[data-trip-size]");
+  const button = event.target.closest("[data-action],[data-category],[data-recipe],[data-select],[data-add-product],[data-show-stage],[data-trip-size],[data-pick],[data-restore-item]");
   if (!button) return;
   const data = button.dataset;
   if (data.category) {
@@ -498,7 +736,24 @@ document.addEventListener("click", event => {
     updateCart();
     announce(product.name + " · в корзине.");
   }
+  if (data.pick !== undefined) {
+    const product = products[data.productId];
+    selectOffer(state, product.id, product.offers.find(offer => offer.key === data.pick), false);
+    if (!data.pick) openCart.add(product.id);
+    byId("action-dialog").close();
+    updateCart();
+  }
+  if (data.restoreItem) {
+    if (Object.hasOwn(products,data.restoreItem)) updateItem(state,data.restoreItem,{ omitted:false, substitute:undefined });
+    else {
+      const row = state.custom.find(item => item.id === data.restoreItem);
+      if (row) row.omitted = false;
+    }
+    updateCart();
+    showRemoved();
+  }
   if (data.showStage) {
+    if (!catalogReady) initCatalog();
     byId("catalog-stage").value = data.showStage;
     byId("catalog-category").value = "";
     byId("catalog-store").value = "";
@@ -529,11 +784,43 @@ document.addEventListener("click", event => {
     case "close-recipe":
       byId("recipe-dialog").close();
       break;
+    case "close-action":
+      byId("action-dialog").close();
+      break;
+    case "new-recipe":
+      editRecipe();
+      break;
+    case "edit-recipe":
+      editRecipe(recipeId);
+      break;
+    case "offer-choices":
+      openOfferOptions(button.closest("[data-cart-id]").dataset.cartId);
+      break;
+    case "shopping-mode":
+      shoppingMode = !shoppingMode;
+      button.setAttribute("aria-pressed",shoppingMode);
+      byId("shopping-controls").hidden = !shoppingMode;
+      byId("cart-list").classList.toggle("shopping-mode",shoppingMode);
+      updateCart();
+      break;
+    case "show-removed":
+      showRemoved();
+      break;
     case "share":
       shareList();
       break;
     case "export":
       downloadList();
+      break;
+    case "export-json":
+      download(asBackup(state),"novogodniy-stol-2027.json","application/json");
+      break;
+    case "export-csv":
+      download(asCsv(purchaseLines(state)),"pokupki-2027.csv","text/csv;charset=utf-8");
+      break;
+    case "share-menu":
+      shareList("Новогодний стол · " + state.guests + " чел.\n" + effectiveMeals(state).filter(meal => state.selected.includes(meal.id))
+        .map(meal => meal.name + " · " + (state.mealSettings[meal.id]?.servings ?? state.guests) + " порц.").join("\n"));
       break;
     case "show-sources":
       event.preventDefault();
@@ -569,8 +856,8 @@ document.addEventListener("click", event => {
     }
     case "remove": {
       const id = button.closest("[data-cart-id]").dataset.cartId;
-      if (products[id]) updateItem(state, id, { extra: 0, omitted: true, bought: false });
-      else state.custom = state.custom.filter(row => row.id !== id);
+      if (Object.hasOwn(products,id)) updateItem(state, id, { omitted: true, bought: false });
+      else state.custom.find(row => row.id === id).omitted = true;
       openCart.delete(id);
       updateCart();
       announce("Покупка убрана из корзины.");
@@ -580,5 +867,15 @@ document.addEventListener("click", event => {
 });
 
 window.addEventListener("hashchange", route);
+try {
+  if (JSON.parse(localStorage.getItem("ny27-family-v1"))?.active) loadFamily();
+} catch { /* An unreadable preference should not prevent opening the local list. */ }
+if ("serviceWorker" in navigator && location.protocol !== "file:") {
+  const install = () => navigator.serviceWorker.register("./sw.js").catch(() => {});
+  window.addEventListener("load", () => {
+    if ("requestIdleCallback" in window) requestIdleCallback(install,{timeout:1600});
+    else setTimeout(install,350);
+  },{once:true});
+}
 route();
 updateCart();

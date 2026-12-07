@@ -51,6 +51,11 @@ export const sources = [
   ["Едадил", "https://edadeal.ru/"],
   ["Food City · открытый прайс", marketUrl],
   ["ЕДОКА · павильон 556", "https://edoka.ru/"],
+  ["ВкусВилл", "https://vkusvill.ru/goods/"],
+  ["METRO", "https://online.metro-cc.ru/"],
+  ["Глобус", "https://www.globus.ru/"],
+  ["О’КЕЙ", "https://www.okeydostavka.ru/"],
+  ["Шопоклик · сравнение фасовок", "https://shopoclick.ru/"],
 ];
 
 export const offersByProduct = {
@@ -59,6 +64,7 @@ export const offersByProduct = {
     published(P, "Картофель крупный", 2, 209.99, vegetableUrl),
     market("Картофель", "25–50"),
     unavailable(A, "Картофель, категория овощей", 1, sources[7][1], "Площадка просит адрес для точной цены."),
+    { ...unavailable("METRO","Картофель Натурово",2,"https://online.metro-cc.ru/dynamic/kartofel-dostavka-5535","Нужен выбранный торговый центр и способ покупки."), key:"metro-potato" },
   ],
   carrot: [
     published(P, "Морковь мытая, фасованная", 1, 89.99, "https://5ka.ru/product/morkov-mytaya-upakovka-1kg--14374/"),
@@ -109,15 +115,20 @@ export const offersByProduct = {
     published(X, "Горошек Дядя Ваня из мозговых сортов", .4, 189.99, xPeaCorn),
     unavailable(M, "Горошек зелёный Green Ribbon", .4, "https://magnit.ru/product/1000542472-green_ribbon_goroshek_zelenyy_400g_zh_b_s_kl?shopCode=778006&shopType=1"),
     published(M, "Горошек зелёный Green Ribbon 450/460 г", null, 110.99, sources[2][1], { pack: "450 или 460 г", note: "На витрине две фасовки. Уточните точный вес.", condition: "Вес требует уточнения" }),
+    published(C, "Горошек GREENOLA зелёный", .4, 79, "https://chizhik.club/product/goroshek-greenola-zelenyy-400g--4354051/", { key:"ch-greenola-400" }),
+    published(C, "Горошек Bonduelle молодой", .4, 129, "https://chizhik.club/product/goroshek-bondyuel-molodoy-konservirovannyy-400g--3951175/", { key:"ch-bonduelle-400", maker:"Bonduelle", note:"В карточке 129 ₽, в категории наблюдалось 124 ₽. Проверьте адрес." }),
   ],
   corn: [
     published(P, "Кукуруза Global Village Selection сладкая", .34, 114.99, "https://5ka.ru/product/kukuruza-global-village-selection-sladkaya-340g--4079047/"),
     published(P, "Кукуруза Bonduelle молодая", .34, 155.99, peaCornUrl),
     published(X, "Кукуруза Globus консервированная", .34, 174.99, xPeaCorn),
     unavailable(M, "Кукуруза Bonduelle", .34, "https://magnit.ru/product/3060830107-kukuruza_bonduelle_340g"),
+    published(C, "Кукуруза Bonduelle молодая", .34, 119, "https://chizhik.club/product/kukuruza-bondyuel-molodaya-konservirovannaya-340g--3645520/", { key:"ch-bonduelle-340", maker:"Bonduelle" }),
+    published(C, "Кукуруза GREENOLA сладкая в зёрнах", .34, 79, "https://chizhik.club/product/kukuruza-greenola-sladkaya-v-zyornakh-340g--4354052/", { key:"ch-greenola-340" }),
   ],
   pickle: [
     published(P, "Корнишоны маринованные Bonduelle", .54, 349.99, "https://5ka.ru/catalog/ogurtsy-tomaty--251C51931/", { pack: "540 г, банка 580 мл" }),
+    published(C, "Корнишоны GREENOLA маринованные", .67, 179, "https://chizhik.club/product/kornishony-greenola-marinovannye-670g--4264689/", { key:"ch-greenola-670" }),
   ],
   mayonnaise: [
     published(P, "Майонез Слобода на перепелиных яйцах 67%", .4, 149.99, "https://5ka.ru/catalog/mayonez--251C53475/"),
@@ -125,7 +136,10 @@ export const offersByProduct = {
     unavailable(D, "Майонез, каталог акций", null, sources[4][1], "7–13 декабря 2026 года. Сопоставимая фасовка с ценой не найдена."),
     unavailable(A, "Майонез Слобода Оливковый 67%", .4, "https://kuper.ru/auchansm/mayonez-sloboda-olivkovyy-67-400-ml", "Карточка Ашана в Купере. Цену уточните по адресу."),
   ],
-  olive: [published(P, "Оливки Global Village Selection без косточки", .17, 124.99, "https://5ka.ru/product/olivki-global-village-selection-bez-kostochki-170g--4125699/", { note: "Цена из категории «Оливки, маслины», срок не указан." })],
+  olive: [
+    published(P, "Оливки Global Village Selection без косточки", .17, 124.99, "https://5ka.ru/product/olivki-global-village-selection-bez-kostochki-170g--4125699/", { note: "Цена из категории «Оливки, маслины», срок не указан." }),
+    published(C, "Оливки SANTA OLIVELLA без косточки", .4, 169, "https://chizhik.club/product/olivki-santa-olivella-bez-kostochki-400g--4317174/", { key:"ch-santa-400" }),
+  ],
   rice: [
     published(P, "Рис Мистраль Кубань круглозёрный", .9, 128.99, "https://5ka.ru/catalog/ris--251C53129/"),
     published(P, "Рис Увелка шлифованный круглозёрный", .4, 129.99, "https://5ka.ru/catalog/ris--251C53129/", { pack: "5 × 80 г" }),
@@ -133,8 +147,8 @@ export const offersByProduct = {
   egg: [
     published(P, "Яйцо куриное Окское категории С1", 10, 125.99, "https://5ka.ru/catalog/yaytsa--251C52032/"),
     published(P, "Яйца Суздальское категории СО", 10, 139.99, "https://5ka.ru/catalog/yaytsa--251C52032/"),
-    published(L, "Яйцо куриное Окское категории С1", 10, 119.99, "https://lenta.com/product/yajjco-kurinoe-s1-rossiya-10sht-139201/", { condition: "С Картой №1", note: "Цена с Картой №1. Срок не указан." }),
-    published(L, "Яйцо куриное Лента С1 · Птицефабрика Синявинская", 10, 114.99, "https://lenta.com/product/yajjco-kurinoe-s1-rossiya-10sht-680723/", { condition: "С Картой №1", note: "Цена с Картой №1. Срок не указан." }),
+    published(L, "Яйцо куриное Окское категории С1", 10, 119.99, "https://lenta.com/product/yajjco-kurinoe-s1-rossiya-10sht-139201/", { condition: "С Картой №1", regularPrice:126.39, maker:"АО Окское", note: "Цена с Картой №1. Срок не указан." }),
+    published(L, "Яйцо куриное Лента С1", 10, 114.99, "https://lenta.com/product/yajjco-kurinoe-s1-rossiya-10sht-680723/", { condition: "С Картой №1", regularPrice:121.09, maker:"АО Птицефабрика Синявинская", note: "Цена с Картой №1. Срок не указан." }),
   ],
   sausage: [
     published(P, "Колбаса Delikaiser Докторская ГОСТ", .35, 139.99, "https://5ka.ru/product/kolbasa-delikaiser-doktorskaya-gost-varenaya-350g--4446701/"),
@@ -178,6 +192,13 @@ export const offersByProduct = {
     market("Икра красная кеты, на вес", "4 000–4 800"),
     market("Икра кеты, розничные ряды", "7 800–9 400", "https://t.me/s/foodcity_official/2762?q=%23%D0%BA%D1%80%D0%B0%D1%81%D0%BD%D0%B0%D1%8F%D0%B8%D0%BA%D1%80%D0%B0", "Справочный диапазон публикации. У разных продавцов цена различается."),
     unavailable(L, "Икра кеты Русские традиции", .08, "https://lenta.com/catalog/ikra-306/?filter.brand-238=russkie-tradicii-11168165"),
+    published(X, "Икра кеты Путина зернистая лососёвая солёная", .12, 1849, "https://www.perekrestok.ru/product/ikra-kety-putina-zernistaya-lososyovaya-solyonaya--3689550", { key:"x-putina-120", pack:"120 г" }),
+    published(L, "Икра кеты Русские традиции лососёвая зернистая", .08, 1799.99, "https://lenta.com/catalog/ikra-krasnaya-1160/?filter.vesovojj-tovar-353=0-8017695", {
+      key:"l-traditions-80", card:true, regularPrice:2631.57, condition:"С Картой №1", region:"Москва · ул. 7-я Кожуховская, 9", note:"Срок акции не указан. Наличие зависит от магазина.",
+    }),
+    published("ВкусВилл","Икра кеты зернистая охлаждённая",.08,2290,"https://vkusvill.ru/goods/ikra-kety-zernistaya-st-b-okhl-127212/", {
+      key:"vv-127212", sourceType:"card", note:"Цена опубликована в категории «Икра». Сверьте адрес.",
+    }),
   ],
   baguette: [published(P, "Багет из пекарни ржаной чесночный", 1, 75.99, "https://5ka.ru/catalog/ispekli-dlya-vas--251C13088/", { pack: "180 г" })],
   tart: [published(P, "Тарталетки КиТ для икры", 1, 92.99, "https://5ka.ru/product/tartaletki-kit-dlya-ikry-30sht--2160788/", { pack: "30 шт." })],
@@ -199,14 +220,24 @@ export const offersByProduct = {
     published(P, "Пятёрочка Кафе Оливье", .5, 284.99, saladUrl),
     published(X, "Перекрёсток Select Оливье с говядиной", .17, 289.99, selectUrl),
     unavailable(X, "Fresh Secret Оливье с курицей", 1, "https://www.perekrestok.ru/catalog/salaty--268C45701", "Текущая цена на упаковку 1 кг не подтверждена."),
+    published("ВкусВилл","Салат оливье",.3,338,"https://vkusvill.ru/goods/salat-olive-39458/", {
+      key:"vv-39458", sourceType:"card",
+    }),
   ],
   shuba: [
     published(P, "Пятёрочка Кафе Сельдь под шубой", .5, 324.99, saladUrl),
     published(X, "Перекрёсток Select Сельдь под шубой", .3, 259.99, selectUrl),
+    { ...unavailable("ВкусВилл","Салат Сельдь под шубой",.5,"https://vkusvill.ru/goods/salat-seld-pod-shuboy-71634/","Публичная карточка в этой проверке не показала цену."), key:"vv-71634", sourceType:"card" },
+    published("ВкусВилл","Салат сельдь под шубой",.3,314,"https://vkusvill.ru/goods/salat-seld-pod-shuboy-39459/", {
+      key:"vv-39459", sourceType:"card",
+    }),
   ],
   crab: [
     published(P, "Пятёрочка Кафе Крабовый", .2, 174.99, saladUrl),
     published(X, "Перекрёсток Select Крабовый", .3, 339.99, selectUrl),
+    published("ВкусВилл","Салат Крабовый",.16,268,"https://vkusvill.ru/goods/salat-krabovyy-64073/", {
+      key:"vv-64073", sourceType:"card",
+    }),
   ],
   romaine: [
     published(X, "Салат Романо", 1, 198.99, "https://www.perekrestok.ru/cat/1704/p/salat-romano-1st-67334"),
@@ -243,12 +274,14 @@ export const offersByProduct = {
     published(X, "Картофель фри Sunny Fries Julienne", 1, 114.90, friesUrl, { note: "Цена опубликована в категории. Проверьте наличие по адресу." }),
     published(X, "Картофель фри McCain Золотистый", .75, 194.90, friesUrl, { note: "Цена опубликована в категории. Проверьте наличие по адресу." }),
     published(P, "Картофель фри Fry Me Классический", .7, 399.99, frozenUrl),
+    { ...archive(X,"Картофель фри Fry Me Классический",.7,249.99,"https://files.perekrestok.ru/static/files/82/6f/b5fc9ef9ee115aa39d0768c33dd8.pdf#page=21","Цена за штуку при покупке двух."), key:"x-fry-me-202410", validFrom:"2024-10-01", validTo:"2024-10-07", minQuantity:2, sourceType:"archive" },
   ],
   wedges: [
     published(P, "Картофель Global Village по-деревенски", .4, 178.99, frozenUrl),
     published(X, "Картофель We Fry по-деревенски со специями", .7, 339.99, friesUrl),
     unavailable(C, "Картофель We Fry по-деревенски со специями", .7, "https://chizhik.club/product/kartofel-we-fry-po-derevenski-so-spetsiyami-zamoro--4130924/"),
     archive(X, "Картофель Fry Me по-деревенски — опубликованная акция", .7, 279.99, "https://files.perekrestok.ru/static/files/1f/0c/8416316c72375b599e4e55c9e05b.pdf#page=22", "Архив каталога. Цена справочная, акция закончилась."),
+    { ...archive(C,"Картофель We Fry по-деревенски со специями",.7,189,"https://shopoclick.ru/items/produkty/zamorozka/zamorozka-ovoshchi-griby/kartofel-we-fry-700-g","Снимок агрегатора от 1 декабря. Цена магазина сейчас не подтверждена."), key:"ch-wefry-20261201", checkedAt:"2026-12-01", sourceType:"archive" },
   ],
   chips: [
     published(X, "Чипсы Lay’s с солью", .14, 199.99, "https://www.perekrestok.ru/cat/202/p/cipsy-kartofelnye-lays-s-solu-140g-4210938", { note: "Цена из официальной подборки Lay’s 140, срок не указан." }),
@@ -258,5 +291,8 @@ export const offersByProduct = {
   pepper: [published(P, "Перец сладкий, микс", .27, 189.99, "https://5ka.ru/product/perets-miks--1564/")],
   "whole-trout": [
     unavailable(F, "Форель охлаждённая Инарктика 2–3 кг, павильон 556", 1, "https://edoka.ru/", "Оптовая поставка. Для сравнения уточните цену за кг и минимальную партию."),
+    published(X,"Форель радужная Перекрёсток, потрошёная с головой",1,999.99,"https://www.perekrestok.ru/product/forel-raduzhnaya-perekryostok-potroshyonaya-s-golo--3996116", {
+      key:"x-rainbow-3996116", loose:true, regularPrice:1399, note:"Весовая цена. Вес тушки и наличие подтвердит выбранный магазин.",
+    }),
   ],
 };

@@ -1,0 +1,16 @@
+{
+  "id": "./",
+  "name": "Новогодний стол 2027",
+  "short_name": "Новогодний стол",
+  "description": "Семейное меню, корзина и план закупок",
+  "lang": "ru",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "theme_color": "#f8f6f0",
+  "background_color": "#f8f6f0",
+  "icons": [
+    { "src": "./assets/app-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "./assets/app-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

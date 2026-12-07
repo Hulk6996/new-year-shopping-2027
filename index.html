@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#f8f6f0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' https://*.supabase.co https://world.openfoodfacts.org; media-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'">
   <meta name="description" content="Семейный план новогодних закупок в Москве. Соберите меню, сравните цены и подготовьтесь к поездке на Food City 27 декабря.">
   <meta name="page-type" content="place">
   <meta name="site-kind" content="other">
@@ -16,6 +17,9 @@
   <meta name="twitter:card" content="summary_large_image">
   <link rel="canonical" href="https://hulk6996.github.io/new-year-shopping-2027/">
   <link rel="icon" href="./assets/icon.svg" type="image/svg+xml">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <link rel="apple-touch-icon" href="./assets/app-192.png">
   <link rel="stylesheet" href="./assets/styles.css">
   <script type="module" src="./assets/app.js"></script>
   <title>Новогодний стол 2027 · План закупок</title>
@@ -24,11 +28,11 @@
   <header class="site-header nav">
     <a class="skip-link" href="#main">К содержимому</a>
     <div class="wrap header-inner">
-      <a href="#menu" class="brand" aria-label="Новогодний стол, меню">
+      <a href="#menu" class="brand">
         <span class="brand-icon" data-icon="sprig"></span>
         <span>Новогодний стол <small>2027</small></span>
       </a>
-      <a class="location" href="#plan" aria-label="План закупок в Москве"><span data-icon="pin"></span><span>Москва</span></a>
+      <a class="location" href="#plan"><span data-icon="pin"></span><span>Москва</span></a>
     </div>
   </header>
 
@@ -73,7 +77,7 @@
             <h2>Праздничное меню</h2>
             <p>Выберите блюда — ингредиенты появятся в корзине.</p>
           </div>
-          <span class="section-icon" data-icon="sprig"></span>
+          <button type="button" class="button button-light" data-action="new-recipe">Своё блюдо</button>
         </div>
         <div id="meal-filters" class="chips" role="group" aria-label="Категории блюд"></div>
         <div id="meal-grid" class="meal-grid"></div>
@@ -95,6 +99,8 @@
         </div>
         <div class="catalog-count">
           <label class="check-inline"><input type="checkbox" id="catalog-verified"> С опубликованной ценой</label>
+          <label class="check-inline"><input type="checkbox" id="catalog-sale"> Акции</label>
+          <label class="check-inline"><input type="checkbox" id="catalog-needed"> Нужно для меню</label>
           <span id="catalog-count"></span>
         </div>
       </div>
@@ -120,6 +126,19 @@
             <h2>Список покупок</h2>
             <span id="bought-count"></span>
           </div>
+          <div class="shopping-toggle">
+            <button type="button" class="chip" data-action="shopping-mode" aria-pressed="false">В магазине</button>
+            <button type="button" class="chip" data-action="show-removed">Убранные позиции</button>
+          </div>
+          <div id="shopping-controls" hidden class="filter-grid">
+            <label>Магазин<select id="shop-filter"></select></label>
+            <label>Поиск в списке<input id="shop-search" type="search"></label>
+            <label>Этап<select id="shop-stage">
+              <option value="all">Все даты</option><option value="early">7–26 декабря</option>
+              <option value="market">27 декабря</option><option value="late">29–31 декабря</option><option value="">Без даты</option>
+            </select></label>
+            <label>Дата покупки<input type="date" id="shop-day"></label>
+          </div>
           <progress id="bought-progress" value="0" max="1" aria-label="Куплено из списка"></progress>
           <div class="lined-list" id="cart-list"></div>
           <details class="notes" id="manual-details">
@@ -139,9 +158,12 @@
             <h2>Сумма корзины</h2>
             <strong id="cart-total">0 ₽</strong>
             <p id="cart-per-person">0 ₽ на гостя</p>
+            <p id="cart-actual"></p>
+            <p id="cart-saving"></p>
             <p id="cart-unknown"></p>
             <label>Бюджет, ₽<input id="budget-input" type="number" min="0" max="10000000" step="1"></label>
             <p id="cart-remaining"></p>
+            <p id="cart-actual-remaining"></p>
             <progress id="budget-progress" value="0" max="100" aria-label="Доля израсходованного бюджета"></progress>
           </div>
           <details class="notes">
@@ -152,6 +174,16 @@
             <button class="button button-light" type="button" data-action="share"><span data-icon="share"></span> Поделиться</button>
             <button class="button button-light" type="button" data-action="export"><span data-icon="download"></span> Скачать</button>
           </div>
+          <details class="notes">
+            <summary>Форматы и резервная копия</summary>
+            <div class="chips">
+              <button type="button" class="chip" data-action="export-json">JSON</button>
+              <button type="button" class="chip" data-action="export-csv">CSV</button>
+              <button type="button" class="chip" data-action="share-menu">Поделиться меню</button>
+              <a class="text-link" id="telegram-list" href="https://t.me/share/url" target="_blank" rel="noopener noreferrer">Telegram</a>
+            </div>
+            <label class="file-label">Восстановить список из файла<input id="backup-file" type="file" accept=".json,.csv,.txt"></label>
+          </details>
         </aside>
       </div>
     </section>
@@ -165,6 +197,14 @@
         <div class="plan-main">
           <h2>Что и когда купить</h2>
           <ol class="timeline" id="timeline"></ol>
+          <details class="notes">
+            <summary>Списки по датам и магазинам</summary>
+            <div id="shopping-plan"></div>
+          </details>
+          <details class="notes">
+            <summary>Оптимизатор закупок</summary>
+            <div id="optimizer"></div>
+          </details>
           <details class="notes" id="check">
             <summary>Чек-лист подготовки <span class="muted" id="task-count"></span></summary>
             <progress id="task-progress" value="0" max="1" aria-label="Выполнено из плана"></progress>
@@ -174,6 +214,18 @@
         </div>
         <aside class="tools-list" aria-label="Калькуляторы">
           <h2>Калькуляторы</h2>
+          <details class="notes">
+            <summary>Карта и маршрут</summary>
+            <div id="maps-panel"></div>
+          </details>
+          <details class="notes">
+            <summary>Календарь</summary>
+            <div id="calendar-panel"></div>
+          </details>
+          <details class="notes">
+            <summary>Поиск товара по штрихкоду</summary>
+            <div id="barcode-panel"></div>
+          </details>
           <details id="compare" class="notes calc">
             <summary><span data-icon="calculator"></span> Выгода поездки на Food City</summary>
             <p class="muted">Укажите цены за кг и объём, который сможете купить. Пустые строки не входят в сравнение.</p>
@@ -201,14 +253,23 @@
         </aside>
       </div>
     </section>
+
+    <section class="view" id="family" hidden aria-labelledby="family-heading">
+      <div class="page-heading">
+        <h1 id="family-heading">Семья</h1>
+        <p>Общий список с меню, бюджетом и отметками о покупках.</p>
+      </div>
+      <div id="family-panel"></div>
+    </section>
   </main>
 
   <nav class="bottom-nav actionbar" aria-label="Разделы приложения">
     <div class="nav-inner">
       <a href="#menu" aria-current="page"><span data-icon="utensils"></span><span>Меню</span></a>
       <a href="#smart"><span data-icon="catalog"></span><span>Каталог</span></a>
-      <a href="#plan"><span data-icon="calendar"></span><span>План</span></a>
-      <a href="#basket"><span class="nav-cart"><span data-icon="basket"></span><span id="cart-badge" class="nav-badge" hidden></span></span><span>Корзина</span></a>
+      <a href="#basket"><span class="nav-cart"><span data-icon="basket"></span><span id="cart-badge" class="nav-badge" aria-hidden="true" hidden></span></span><span>Корзина</span></a>
+      <a href="#plan"><span data-icon="calendar"></span><span>Закупки</span></a>
+      <a href="#family"><span class="family-indicator" data-icon="users"></span><span>Семья</span></a>
     </div>
   </nav>
 
@@ -220,8 +281,20 @@
       </div>
       <img id="recipe-image" alt="" width="420" height="420">
       <p class="muted" id="recipe-portions"></p>
+      <div class="filter-grid" id="recipe-options"></div>
       <ul class="ingredient-list" id="recipe-ingredients"></ul>
+      <p class="muted" id="recipe-price"></p>
+      <button class="button button-light" type="button" data-action="edit-recipe">Изменить рецепт</button>
       <button id="dialog-select" class="button" type="button"></button>
+    </div>
+  </dialog>
+  <dialog id="action-dialog" aria-labelledby="action-heading">
+    <div class="dialog-body">
+      <div class="dialog-heading">
+        <h2 id="action-heading"></h2>
+        <button class="icon-button" type="button" data-action="close-action" aria-label="Закрыть окно"><span data-icon="close"></span></button>
+      </div>
+      <div id="action-body"></div>
     </div>
   </dialog>
   <div id="notice" class="notice" role="status" aria-live="polite" aria-atomic="true"></div>
